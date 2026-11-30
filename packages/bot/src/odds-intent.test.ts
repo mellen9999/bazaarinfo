@@ -13,7 +13,7 @@ const card = (title: string): BazaarCard => ({
 
 beforeAll(() => {
   initDb(':memory:')
-  loadCache({ items: [card('Airplane Glue'), card('Glue'), card('Cutlass'), card('Quill and Ink'), card('Rolling Pin')], skills: [], events: [], monsters: [], fetchedAt: '' } as CardCache)
+  loadCache({ items: [card('Airplane Glue'), card('Glue'), card('Cutlass'), card('Quill and Ink'), card('Rolling Pin'), card('Ice Pick')], skills: [], events: [], monsters: [], fetchedAt: '' } as CardCache)
 })
 
 describe('itemInSentence', () => {
@@ -29,6 +29,12 @@ describe('itemInSentence', () => {
   it('a piece of a title is not a typo of it', () => {
     expect(itemInSentence('roll a d20 die and I cast LICK on wollip. Rolling for CRIT')).toBeUndefined()
     expect(itemInSentence('whats the chance of quil and ink')?.Title).toBe('Quill and Ink')
+  })
+  it('a typo guess needs a plain odds word, not chat filler like roll', () => {
+    expect(itemInSentence('i cast ice LICK on wollip, roll those bones!')).toBeUndefined()
+    expect(itemInSentence('whats the chance of ice pik')?.Title).toBe('Ice Pick')
+    expect(itemInSentence('does the shop roll ice pik')?.Title).toBe('Ice Pick')
+    expect(itemInSentence('can i roll ice pick')?.Title).toBe('Ice Pick')
   })
   it('no item, no match', () => {
     expect(itemInSentence('what tier are shops on day 5')).toBeUndefined()

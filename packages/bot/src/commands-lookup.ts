@@ -22,7 +22,11 @@ function askNote(query: string, base: string | undefined, facts: () => string[])
 // live (24h hard cache in data/odds.ts). the odds line carries bazaardb's credit + link, so it
 // replaces the card line rather than trailing it where truncation could eat the link.
 // null = not an odds ask, key unset, or no odds for this card: the normal answer goes out.
-const ODDS_ASK_RE = /\b(odds|chances?|likely|unlikely|rare|rarity|shops?|merchants?|sold|sells?|selling|buy|appears?|show(?:s|ing)? up|rolls?|offers?|offered)\b/i
+// the last four words are also everyday chat ("roll those bones", "he appears mad"), so they
+// only count next to an exactly-spelled item name; a typo guess needs one of the plain odds words.
+const PLAIN_ODDS = 'odds|chances?|likely|unlikely|rare|rarity|shops?|merchants?|sold|sells?|selling|buy'
+const PLAIN_ODDS_RE = new RegExp(`\\b(${PLAIN_ODDS})\\b`, 'i')
+const ODDS_ASK_RE = new RegExp(`\\b(${PLAIN_ODDS}|appears?|show(?:s|ing)? up|rolls?|offers?|offered)\\b`, 'i')
 const TYPO_SCORE = 0.2
 const SHOP_TIER_RE = /\b(?:shops?|merchants?)\b.*\btiers?\b|\btiers?\b.*\b(?:shops?|merchants?)\b/i
 const SHOP_ODDS_RE = /^(?:shop|tier)\s*(?:odds?|chances?)(?:\s+(?:day\s*)?(\d{1,2}))?$/i
@@ -86,6 +90,7 @@ export function itemInSentence(text: string): BazaarCard | undefined {
   }
   // multi-word names first, so "airplan glue" is Airplane Glue and not the lone item "Glue"
   const multi = grams(5, 2), single = grams(1, 1)
+  if (!PLAIN_ODDS_RE.test(text)) return exactHit(multi) ?? exactHit(single)
   return exactHit(multi) ?? fuzzyHit(multi.filter((g) => g.split(' ').length <= 4)) ?? exactHit(single) ?? fuzzyHit(single)
 }
 
