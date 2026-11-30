@@ -68,7 +68,11 @@ export function itemInSentence(text: string): BazaarCard | undefined {
       if (card && card.Type === 'Item') return card
     }
   }
-  // typo rescue ("airplan glue"): only a tight fuzzy hit counts, and the words can't all be filler
+  // typo rescue ("airplan glue"): only a tight fuzzy hit counts, and the words can't all be filler.
+  // the fuzzy index scores a substring as perfect ("and i" sits inside Quill and Ink), so the
+  // words must also be a near-spelling of the WHOLE title, not a piece of it.
+  const nearTitle = (gram: string, title: string) =>
+    levenshtein(gram, title.toLowerCase()) <= Math.min(2, Math.max(1, Math.floor(title.length / 6)))
   const fuzzyHit = (list: string[]) => {
     let best: { card: BazaarCard, score: number } | undefined
     for (const gram of list) {
@@ -76,7 +80,7 @@ export function itemInSentence(text: string): BazaarCard | undefined {
       if (parts.every((p) => NOISE_WORDS.has(p) || ODDS_ASK_RE.test(p))) continue
       if (parts.length === 1 && gram.length < 6) continue
       const hit = store.searchWithScore(gram, 1)[0]
-      if (hit && hit.item.Type === 'Item' && hit.score <= TYPO_SCORE && (!best || hit.score < best.score)) best = { card: hit.item, score: hit.score }
+      if (hit && hit.item.Type === 'Item' && hit.score <= TYPO_SCORE && nearTitle(gram, hit.item.Title) && (!best || hit.score < best.score)) best = { card: hit.item, score: hit.score }
     }
     return best?.card
   }

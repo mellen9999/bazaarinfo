@@ -13,7 +13,7 @@ const card = (title: string): BazaarCard => ({
 
 beforeAll(() => {
   initDb(':memory:')
-  loadCache({ items: [card('Airplane Glue'), card('Glue'), card('Cutlass')], skills: [], events: [], monsters: [], fetchedAt: '' } as CardCache)
+  loadCache({ items: [card('Airplane Glue'), card('Glue'), card('Cutlass'), card('Quill and Ink'), card('Rolling Pin')], skills: [], events: [], monsters: [], fetchedAt: '' } as CardCache)
 })
 
 describe('itemInSentence', () => {
@@ -25,6 +25,10 @@ describe('itemInSentence', () => {
     expect(itemInSentence('whats the odds of airplan glue')?.Title).toBe('Airplane Glue')
     expect(itemInSentence('chance to see cutlas in shop')?.Title).toBe('Cutlass')
     expect(itemInSentence('what are the odds of winning the lottery')).toBeUndefined()
+  })
+  it('a piece of a title is not a typo of it', () => {
+    expect(itemInSentence('roll a d20 die and I cast LICK on wollip. Rolling for CRIT')).toBeUndefined()
+    expect(itemInSentence('whats the chance of quil and ink')?.Title).toBe('Quill and Ink')
   })
   it('no item, no match', () => {
     expect(itemInSentence('what tier are shops on day 5')).toBeUndefined()
