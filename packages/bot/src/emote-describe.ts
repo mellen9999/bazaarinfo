@@ -437,9 +437,13 @@ export async function describeEmotes(items: DescribeItem[], opts: DescribeOpts):
       break
     }
     const batch = queue.slice(i, i + BATCH_SIZE)
-    const loaded = await Promise.all(batch.map(async (item) => ({ item, img: await loadEmoteImage(item.url, item.animated) })))
+    // a miss gets one more try — big animations can lose a race with the timeouts
+    const load = async (item: DescribeItem) => (await loadEmoteImage(item.url, item.animated)) ?? loadEmoteImage(item.url, item.animated)
+    const loaded = await Promise.all(batch.map(async (item) => ({ item, img: await load(item) })))
     const ready = loaded.filter((e): e is { item: DescribeItem; img: EmoteImage } => e.img !== null)
-    for (const e of loaded) if (!e.img) failed.push(e.item.name)
+    const noImage = loaded.filter((e) => !e.img).map((e) => e.item.name)
+    if (noImage.length) log(`emote-describe: no image for ${noImage.join(' ')}`)
+    failed.push(...noImage)
 
     const got = ready.length ? await describeBatch(ready, opts.channel) : new Map<string, EmoteDescription>()
     if (ready.length > 1) {

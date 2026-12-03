@@ -689,15 +689,14 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   } else if (!pastaRecall) {
     // any other ask: what each emote in it means to chat, so "what does krippPain mean" — or a
     // question that ends in one — reads the emote the way chat does instead of guessing.
-    // exact case only, names that double as plain words (oh, gg) skipped, and ones the bot
-    // can't post (bttv, twitch sub emotes) marked so it doesn't try.
-    let postable: Set<string> | null = null
+    // exact case only; names that double as plain words (oh, gg) skipped. bttv / sub emotes
+    // carry no "can't post" marker on purpose: the model narrated it back to chat ("wish i
+    // could post it"), which is worse than it typing the name.
     const found = new Map<string, string>()
     for (const word of query.split(/\s+/)) {
       const hit = lookupEmote(word) ?? lookupEmote(word.replace(/[?.,!]+$/, ''))
       if (!hit || hit.d.word || found.has(hit.name)) continue
-      postable ??= new Set(getEmotesForChannel(ctx.channel))
-      found.set(hit.name, `${hit.name} = ${emoteGloss(hit.d)}${postable.has(hit.name) ? '' : " (can't post)"}`)
+      found.set(hit.name, `${hit.name} = ${emoteGloss(hit.d)}`)
       if (found.size >= 4) break
     }
     if (found.size > 0) queryEmoteLine = `\nEmotes in the ask (what chat means by each): ${[...found.values()].join(' | ')}`

@@ -42,9 +42,9 @@ describe('described emotes in the ask', () => {
     expect(r.text).toContain('Emotes in the ask (what chat means by each): chud = pot-bellied terrier; mocking a slob; not a compliment')
   })
 
-  it('marks emotes the bot cannot post, and resolves twitch modifier variants', () => {
+  it('glosses sub emotes too, resolving twitch modifier variants', () => {
     const r = buildUserMessage('is pyg good krippPain_SG', { user: 'mellen', channel: '#askemote' } as any)
-    expect(r.text).toContain("krippPain = Kripp grimacing; reacting to a painful misplay (can't post)")
+    expect(r.text).toContain("krippPain = Kripp grimacing; reacting to a painful misplay")
   })
 
   it('skips names that double as plain words', () => {

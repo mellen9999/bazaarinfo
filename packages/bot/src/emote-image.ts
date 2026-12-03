@@ -6,10 +6,13 @@
 import { log } from './log'
 
 const FRAMES = 4
-const FETCH_TIMEOUT = 10_000
-const MAGICK_TIMEOUT = 15_000
-// the API takes 5MB per image; emotes are kilobytes, anything near this is not an emote
+// big animations (1-4MB gifs) loaded 8 at a time need room — the 1st rescan lost 29 to tight limits
+const FETCH_TIMEOUT = 20_000
+const MAGICK_TIMEOUT = 30_000
+// the API takes 5MB per image — the cap on what's SENT. a long animation's gif can be 13MB on
+// the cdn and still cut down to a small strip, so downloads get their own, looser cap.
 const MAX_BYTES = 4 * 1024 * 1024
+const MAX_DOWNLOAD = 24 * 1024 * 1024
 const BG = '#808080'
 
 export interface EmoteImage {
@@ -83,7 +86,7 @@ export async function loadEmoteImage(url: string, animated: boolean): Promise<Em
     return null
   }
   const rawType = sniffType(raw)
-  if (!rawType || raw.length > MAX_BYTES) return null
+  if (!rawType || raw.length > MAX_DOWNLOAD) return null
 
   if (animated) {
     const strip = await frameStrip(raw)
@@ -93,5 +96,5 @@ export async function loadEmoteImage(url: string, animated: boolean): Promise<Em
   }
   const flat = await still(raw)
   if (flat && flat.length <= MAX_BYTES) return { base64: Buffer.from(flat).toString('base64'), mediaType: 'image/png', frames: 1 }
-  return { base64: Buffer.from(raw).toString('base64'), mediaType: rawType, frames: 1 }
+  return raw.length <= MAX_BYTES ? { base64: Buffer.from(raw).toString('base64'), mediaType: rawType, frames: 1 } : null
 }
