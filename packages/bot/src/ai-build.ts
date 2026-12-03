@@ -20,7 +20,7 @@ import { getTopicalDigest } from './topical'
 import { getActivityFor } from './activity'
 import { getRecent, getActiveThreads } from './chatbuf'
 import { formatEmotesForAI, getEmotesForChannel, isExactEmote, botOwnsHsEmote } from './emotes'
-import { getDescriptions } from './emote-describe'
+import { getDescriptions, lookupEmote, emoteGloss } from './emote-describe'
 import { getChannelStyle, getChannelVoiceContext } from './style'
 import { getHotExchanges, getChannelRecentResponses, getRecentEmotes, isChannelLive, isLiveStateKnown, getChannelGame, getStreamInfo } from './ai-cache'
 import { snapshotSchedule, resolveScheduleChannel } from './schedule-query'
@@ -673,8 +673,10 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     const queryWords = query.split(/\s+/)
     const found: string[] = []
     for (const word of queryWords) {
-      // case-insensitive match against channel emotes
-      const match = channelEmotes.find((e) => e.toLowerCase() === word.toLowerCase())
+      // case-insensitive match against channel emotes ("chud?" is still chud)
+      const lower = word.toLowerCase()
+      const bare = lower.replace(/[?.,!]+$/, '')
+      const match = channelEmotes.find((e) => e.toLowerCase() === lower) ?? channelEmotes.find((e) => e.toLowerCase() === bare)
       if (match && descriptions[match]) {
         const d = descriptions[match]
         const extra = [d.use ? `used for ${d.use}` : '', d.avoid ? `not for ${d.avoid}` : ''].filter(Boolean).join(', ')
@@ -684,6 +686,21 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     if (found.length > 0) {
       queryEmoteLine = `\nEmotes in request — FEATURE these prominently: ${found.join(', ')}`
     }
+  } else if (!pastaRecall) {
+    // any other ask: what each emote in it means to chat, so "what does krippPain mean" — or a
+    // question that ends in one — reads the emote the way chat does instead of guessing.
+    // exact case only, names that double as plain words (oh, gg) skipped, and ones the bot
+    // can't post (bttv, twitch sub emotes) marked so it doesn't try.
+    let postable: Set<string> | null = null
+    const found = new Map<string, string>()
+    for (const word of query.split(/\s+/)) {
+      const hit = lookupEmote(word) ?? lookupEmote(word.replace(/[?.,!]+$/, ''))
+      if (!hit || hit.d.word || found.has(hit.name)) continue
+      postable ??= new Set(getEmotesForChannel(ctx.channel))
+      found.set(hit.name, `${hit.name} = ${emoteGloss(hit.d)}${postable.has(hit.name) ? '' : " (can't post)"}`)
+      if (found.size >= 4) break
+    }
+    if (found.size > 0) queryEmoteLine = `\nEmotes in the ask (what chat means by each): ${[...found.values()].join(' | ')}`
   }
 
   // any emote name in the ask (7tv, heatsync inventory) that has no description: without this the
