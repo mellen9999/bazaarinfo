@@ -9,7 +9,7 @@
 
 import { loadStore } from './store'
 import { buildSystemPrompt, sanitize, isModelRefusal } from './ai'
-import { SMART_MODEL, thinkingOff } from './models'
+import { SMART_MODEL, noThinking } from './models'
 
 const API_KEY = process.env.ANTHROPIC_API_KEY
 if (!API_KEY) { console.error('ANTHROPIC_API_KEY required'); process.exit(1) }
@@ -160,7 +160,7 @@ async function callApi(systemPrompt: string, query: string, user = 'evaltester')
     body: JSON.stringify({
       model: MODEL,
       max_tokens: MAX_TOKENS,
-      thinking: thinkingOff(MODEL),
+      ...noThinking(MODEL),
       system: [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }],
       messages: [{ role: 'user', content: userMsg }],
     }),

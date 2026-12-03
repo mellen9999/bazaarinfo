@@ -1,10 +1,11 @@
 import { log } from './log'
-import { getDescriptions } from './emote-describe'
+import { getDescriptions, emoteGloss } from './emote-describe'
 
 export interface EmoteData {
   name: string
   id: string
   overlay: boolean
+  animated: boolean
 }
 
 const channelEmotes = new Map<string, string[]>()
@@ -158,6 +159,7 @@ function extractEmotes(emotes: any[]): EmoteData[] {
     name: e.name,
     id: e.data?.id ?? e.id,
     overlay: ((e.flags ?? 0) & 1) === 1, // 7TV ZeroWidth flag = bit 0
+    animated: e.data?.animated === true,
   }))
 }
 
@@ -258,9 +260,7 @@ export function formatEmotesForAI(channel: string, recentlyUsed?: Set<string>): 
     const desc = descriptions[name]
     if (!desc) continue
     // spotlight text: look + usage + anti-usage, e.g. "EZ(smug face; mock ease; not genuine praise)"
-    let full = desc.desc
-    if (desc.use) full += `; ${desc.use}`
-    if (desc.avoid) full += `; not ${desc.avoid}`
+    const full = emoteGloss(desc)
     if (desc.overlay) {
       overlays.push(`${name}(${full})`)
       continue

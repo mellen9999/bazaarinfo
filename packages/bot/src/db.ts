@@ -1680,6 +1680,17 @@ export function getChannelMessagesSince(channel: string, sinceExpr: string | nul
   return rows.map((r) => r.message)
 }
 
+// people's lines from the last `days` days, oldest first, minus the `exclude` logins (this bot,
+// command bots) — the emote glossary learns how chat uses an emote, not how a bot does.
+export function getChatterLines(channel: string, days: number, exclude: Iterable<string>): string[] {
+  const skip = [...new Set([...exclude].map((u) => u.toLowerCase()).filter(Boolean))]
+  const notIn = skip.length ? ` AND username NOT IN (${skip.map(() => '?').join(',')})` : ''
+  const rows = db.query(
+    `SELECT message FROM chat_messages WHERE channel = ? AND created_at >= datetime('now', ?)${notIn} ORDER BY created_at ASC`,
+  ).all(channel, `-${Math.max(1, Math.floor(days))} days`, ...skip) as { message: string }[]
+  return rows.map((r) => r.message)
+}
+
 // per-user chat messages within a time window
 export function getUserMessagesSince(username: string, channel: string, sinceExpr: string | null, limit = 5000): string[] {
   if (sinceExpr === null) {

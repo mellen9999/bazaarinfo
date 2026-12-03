@@ -44,7 +44,7 @@ import { refreshHsBoardIfNeeded } from './hs-board'
 import { isScheduleQuery } from './schedule'
 import { resolveScheduleChannel } from './schedule-query'
 import { refreshChannelTitle, getCachedChannelTitle, isTitleQuery } from './channel-title'
-import { SMART_MODEL, thinkingOff } from './models'
+import { SMART_MODEL, noThinking } from './models'
 
 // tool turns in flight right now — a 45s search must never park more than two AI slots.
 let inFlightSearches = 0
@@ -550,7 +550,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
       const body = {
         model,
         max_tokens: useTools ? SEARCH_MAX_TOKENS : effectiveMaxTokens,
-        thinking: thinkingOff(model),
+        ...noThinking(model),
         system: [{ type: 'text' as const, text: systemPrompt, cache_control: cacheControl() }],
         ...(useTools ? { tools: WEB_SEARCH_TOOL } : {}),
         messages,

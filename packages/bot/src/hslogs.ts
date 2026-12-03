@@ -28,7 +28,7 @@ export interface Computed<T> { status: string; computed_at: string; data: T; cov
 export interface Range { from?: string; to?: string; limit?: number; signal?: AbortSignal; budget_ms?: number }
 
 // common third-party chat bots; they top message rankings and are never "regulars"
-const BOT_LOGINS = new Set(['nightbot', 'streamelements', 'streamlabs', 'fossabot', 'moobot', 'wizebot', 'sery_bot', 'soundalerts'])
+export const BOT_LOGINS = new Set(['nightbot', 'streamelements', 'streamlabs', 'fossabot', 'moobot', 'wizebot', 'sery_bot', 'soundalerts'])
 
 let failures = 0
 let openUntil = 0
