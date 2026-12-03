@@ -27,9 +27,10 @@ import { setHsChannelIdResolver } from './hs-board'
 import { refreshTopicalDigest } from './topical'
 import { refreshActivity } from './activity'
 import * as chatbuf from './chatbuf'
-import { refreshGlobalEmotes, refreshChannelEmotes, getEmoteSetId, getAllEmoteSetIds, removeChannelEmotes } from './emotes'
+import { refreshGlobalEmotes, refreshChannelEmotes, getEmoteSetId, getAllEmoteSetIds, removeChannelEmotes, invalidateEmoteBlockCache, type EmoteData } from './emotes'
 import * as emoteEvents from './emote-events'
-import { loadDescriptionCache } from './emote-describe'
+import { loadDescriptionCache, getDescriptions } from './emote-describe'
+import { describeNewEmotes, type ChannelEmotes } from './emote-catchup'
 import { preloadStyles } from './style'
 import { writeAtomic } from './fs-util'
 import { log } from './log'
@@ -268,23 +269,31 @@ setRefreshHandler(async (force?: boolean) => {
   }
 })
 
-// owner-only !b emote refresh
+// 7TV globals + every joined channel's set. re-subscribes the EventAPI in case a channel
+// swapped 7TV emote sets — otherwise real-time updates keep flowing for the OLD set and
+// silently die for the new one.
+async function refreshAllEmotes(): Promise<{ globals: EmoteData[]; channels: ChannelEmotes[] }> {
+  const globals = await refreshGlobalEmotes()
+  const results = await Promise.allSettled(
+    client.getChannels().map(async (ch) => {
+      const sevenTv = await refreshChannelEmotes(ch.name, ch.userId)
+      const setId = getEmoteSetId(ch.name)
+      if (setId) emoteEvents.subscribeChannel(ch.name, setId)
+      return { name: ch.name, userId: ch.userId, sevenTv }
+    }),
+  )
+  return { globals, channels: results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : [])) }
+}
+
+// owner-only !b emote refresh — also re-reads the emote glossary, so a describe-script run
+// reaches the live bot without a restart
 setEmoteRefreshHandler(async () => {
   try {
-    const globals = await refreshGlobalEmotes()
-    const currentChannels = client.getChannels()
-    const results = await Promise.allSettled(
-      currentChannels.map(async (ch) => {
-        const emotes = await refreshChannelEmotes(ch.name, ch.userId)
-        // re-subscribe the EventAPI in case the channel swapped 7TV emote sets — otherwise
-        // real-time updates keep flowing for the OLD set and silently die for the new one.
-        const setId = getEmoteSetId(ch.name)
-        if (setId) emoteEvents.subscribeChannel(ch.name, setId)
-        return emotes
-      }),
-    )
-    const count = globals.length + results.reduce((n, r) => n + (r.status === 'fulfilled' ? r.value.length : 0), 0)
-    return `refreshed ${count} emotes across ${currentChannels.length} channels`
+    await loadDescriptionCache()
+    invalidateEmoteBlockCache()
+    const { globals, channels } = await refreshAllEmotes()
+    const count = globals.length + channels.reduce((n, c) => n + c.sevenTv.length, 0)
+    return `refreshed ${count} emotes across ${channels.length} channels, ${Object.keys(getDescriptions()).length} described`
   } catch (e) {
     return `emote refresh failed: ${e instanceof Error ? e.message : e}`
   }
@@ -366,17 +375,15 @@ setHealthProvider({
   },
 })
 
-// load emote descriptions cache, then refresh emotes + describe new ones
+// load the emote glossary, then the emote lists (new emotes get described nightly, not here —
+// a startup describe once ate the whole rate limit)
 loadDescriptionCache().then(async () => {
-  const emoteData = []
   try {
-    const globals = await refreshGlobalEmotes()
-    emoteData.push(...globals)
+    await refreshGlobalEmotes()
   } catch (e) { log(`global emote load failed: ${e}`) }
   for (const ch of channels) {
     try {
-      const data = await refreshChannelEmotes(ch.name, ch.userId)
-      emoteData.push(...data)
+      await refreshChannelEmotes(ch.name, ch.userId)
     } catch (e) { log(`emote load failed for #${ch.name}: ${e}`) }
   }
   preloadStyles(channels.map((c) => c.name))
@@ -950,17 +957,10 @@ scheduleDaily(4, async () => {
     db.pruneOldUserEvents(keep.userEvents)
   } catch (e) { log(`daily prune failed: ${e}`) }
   try {
-    await refreshGlobalEmotes()
-    const currentChannels = client.getChannels()
-    await Promise.allSettled(
-      currentChannels.map(async (ch) => {
-        await refreshChannelEmotes(ch.name, ch.userId)
-        // re-subscribe the EventAPI in case the channel swapped 7TV emote sets — otherwise
-        // real-time updates keep flowing for the OLD set and silently die for the new one.
-        const setId = getEmoteSetId(ch.name)
-        if (setId) emoteEvents.subscribeChannel(ch.name, setId)
-      }),
-    )
+    const { globals, channels } = await refreshAllEmotes()
+    // new emotes chat started typing get their glossary entries (bounded, see emote-catchup.ts)
+    await describeNewEmotes(channels, globals)
+    invalidateEmoteBlockCache()
   } catch (e) { log(`daily emote refresh failed: ${e}`) }
   log('daily refresh complete')
 })
@@ -968,17 +968,7 @@ scheduleDaily(4, async () => {
 // periodic emote reconciliation every 2 hours (fallback for missed events)
 setInterval(async () => {
   try {
-    await refreshGlobalEmotes()
-    const currentChannels = client.getChannels()
-    await Promise.allSettled(
-      currentChannels.map(async (ch) => {
-        await refreshChannelEmotes(ch.name, ch.userId)
-        // re-subscribe the EventAPI in case the channel swapped 7TV emote sets — otherwise
-        // real-time updates keep flowing for the OLD set and silently die for the new one.
-        const setId = getEmoteSetId(ch.name)
-        if (setId) emoteEvents.subscribeChannel(ch.name, setId)
-      }),
-    )
+    await refreshAllEmotes()
     log('periodic emote reconciliation complete')
   } catch (e) { log(`periodic emote reconciliation failed: ${e}`) }
 }, 2 * 60 * 60_000)
