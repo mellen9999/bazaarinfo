@@ -22,6 +22,13 @@ describe('isNullFact', () => {
       'Since no facts about the user were stated',
       '0 facts extracted.',
       'An explicit request from nevekk87 to remember some',
+      // third family, prod 2026-12-06: the null answer wrapped in a lead-in
+      'So there are no facts to extract. Output nothing.',
+      'Output nothing.',
+      'Since there are no self-stated facts',
+      'I cannot extract facts',
+      'No extractable facts meeting your criteria.',
+      'No extraction needed.',
     ]) expect(isNullFact(s)).toBe(true)
   })
 
@@ -31,6 +38,7 @@ describe('isNullFact', () => {
     expect(isNullFact('i got 30k gems')).toBe(false)
     expect(isNullFact('i feel very canadian today')).toBe(false)
     expect(isNullFact('has 2 cats')).toBe(false)
+    expect(isNullFact('works night shifts, no time for ranked')).toBe(false)
   })
 })
 

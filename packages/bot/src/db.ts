@@ -2016,7 +2016,8 @@ export function getUserFactCount(username: string): number {
 // mirrors NULL_FACT in ai-background.ts (LIKE has no alternation, so one pattern per shape)
 const NULL_FACT_LIKE = ['no facts%', 'there are no%', 'there is no%', 'nothing%', 'none%', 'output:%', 'n/a%', '(%', '*%', '#%',
   'to extract%', 'to complete%', 'since no%', 'based on%', '%the user%', '%the bot%', '%this task%', '%provided chat%',
-  '%provided text%', '%would need%', "%'d need%", '%facts extracted%', '%facts stated%', '%facts about%', '%request from%']
+  '%provided text%', '%would need%', "%'d need%", '%facts extracted%', '%facts stated%', '%facts about%', '%request from%',
+  '%extractable%', '%extraction%', '%cannot extract%', "%can't extract%", '%to extract%', '%output nothing%', '%no facts%', '%stated facts%']
 
 export function pruneNullFacts(): void {
   try {
