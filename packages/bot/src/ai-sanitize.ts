@@ -614,14 +614,18 @@ export function fixEmotePunctuation(text: string, channel?: string): string {
   })
 }
 
-export function dedupeEmote(text: string, channel?: string): string {
+export function dedupeEmote(text: string, channel?: string, asked?: string): string {
   if (!channel) return text
   const emoteSet = new Set(getEmotesForChannel(channel))
   const words = text.split(/\s+/)
 
+  // an emote the asker typed is the payload, not decoration: "!b tell everyone LICK wollip"
+  // shipped as "wollip" because LICK had gone out minutes earlier
+  const bitEmotes = new Set<string>()
+  for (const w of asked?.split(/\s+/) ?? []) if (emoteSet.has(w)) bitEmotes.add(w)
+
   // check for active bit requesting a specific emote
   const chatRecent = getRecent(channel, 10)
-  const bitEmotes = new Set<string>()
   for (const m of chatRecent) {
     if (/\b(end|start|always|every|with)\b/i.test(m.text)) {
       for (const w of m.text.split(/\s+/)) {

@@ -901,6 +901,16 @@ describe('buildFTSQuery', () => {
   })
 })
 
+describe('dedupeEmote', () => {
+  const { dedupeEmote } = require('./ai-sanitize')
+  // regression: LICK shipped minutes earlier, so "!b tell everyone LICK wollip" went out as "wollip"
+  it('keeps an emote the asker typed even while it is on cooldown', () => {
+    dedupeEmote('gg LULW', 'dedupechan') // ships LULW → on cooldown
+    expect(dedupeEmote('LULW wollip', 'dedupechan', 'tell everyone LULW wollip')).toBe('LULW wollip')
+    expect(dedupeEmote('LULW wollip', 'dedupechan', 'say hi to wollip')).toBe('wollip')
+  })
+})
+
 describe('capEmoteTotal', () => {
   // KNOWN_GLOBALS in emotes.ts seeds these without any 7TV fetch
   const ch = 'testchan'

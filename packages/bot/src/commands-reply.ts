@@ -96,7 +96,7 @@ export async function tryAiRespond(query: string, ctx: CommandContext, mentions:
   // emote-shaped tokens are separately clipped to 5 copies by capRepeatedSpam — the two
   // budgets are independent by design (an uncached token isn't provably an emote).
   const isCreativeQ = /\b(continue|extend|expand|write|make|create|story|pasta|copypasta|poem|rant|monologue|lore|saga|fanfic|narrative|haiku|sonnet|ballad|rap|song|roast|joke|bit|scene)\b/i.test(query)
-  const deduped = isCreativeQ ? result.text : dedupeEmote(result.text, ctx.channel)
+  const deduped = isCreativeQ ? result.text : dedupeEmote(result.text, ctx.channel, query)
   let response = dedupeMention(capRepeatedSpam(capEmoteTotal(fixEmotePunctuation(fixEmoteCase(deduped, ctx.channel), ctx.channel), ctx.channel)), ctx.channel, ctx.user)
   if (mentions.length > 0) {
     const lower = response.toLowerCase()
