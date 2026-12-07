@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from 'bun:test'
-import { addChannelEmote } from './emotes'
+import { addChannelEmote, addHeatsyncEmotes } from './emotes'
 import { detectSpamIntent } from './spam-intent'
 
 // register the 7TV emotes this suite aims — KEKW/Sadge are already known globals.
@@ -16,6 +16,13 @@ const isChatter = (n: string) => CHATTERS.has(n.toLowerCase())
 const detect = (s: string) => detectSpamIntent(s, isChatter)
 
 describe('detectSpamIntent', () => {
+  // regression: "wollip" is also a heatsync personal emote, so the wall used it as a second emote
+  it('tags a chatter whose name is also an emote', () => {
+    addHeatsyncEmotes(['wollip'])
+    expect(detect('LICK wollip')).toBe('LICK LICK LICK LICK LICK @wollip')
+    expect(detect('spam LICK wollip')).toBe('LICK LICK LICK LICK LICK @wollip')
+  })
+
   it('walls a bare emote', () => {
     expect(detect('LICK')).toBe('LICK LICK LICK LICK LICK')
   })

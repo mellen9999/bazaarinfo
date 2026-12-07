@@ -74,6 +74,19 @@ function emotesIn(tokens: string[]): string[] {
   return [...new Set(tokens.map((t) => findEmote(t)).filter((e): e is string => !!e))]
 }
 
+/** in an aimed wall a present chatter is the target even when their name is also an emote
+ *  somewhere (heatsync personal emotes are often a handle): "LICK wollip" walled
+ *  "LICK wollip LICK wollip LICK" instead of tagging wollip. the lead token stays the emote. */
+function splitAimed(tokens: string[], isChatter: (name: string) => boolean): { emotes: string[]; targets: string[] } {
+  const emoteToks: string[] = []
+  const targets: string[] = []
+  tokens.forEach((t, i) => {
+    const asEmote = findEmote(t) && (i === 0 || !isChatter(t.replace(/^@/, '')))
+    ;(asEmote ? emoteToks : targets).push(t)
+  })
+  return { emotes: emotesIn(emoteToks), targets }
+}
+
 function valid(emotes: string[]): boolean {
   return emotes.length > 0 && emotes.length <= EMOTE_CAP_PER_MSG && emotes.every((e) => e.length <= MAX_EMOTE_LEN)
 }
@@ -93,10 +106,9 @@ export function detectSpamIntent(args: string, isChatter: (name: string) => bool
   const leading = clean.match(/^spam\s+(?:this\s+)?(.+)/i)
   if (leading) {
     const tokens = tokenize(leading[1])
-    const emotes = emotesIn(tokens)
-    const rest = tokens.filter((t) => !findEmote(t)).join(' ')
-    const hasQuestion = /[?]/.test(leading[1]) || /\b(what|who|when|where|why|how|tell|is|are|does|do|can|could|would|whats|whos)\b/i.test(rest)
-    if (!hasQuestion && valid(emotes)) return wall(emotes, tagsIn(tokens.filter((t) => !findEmote(t)), isChatter, redirect))
+    const { emotes, targets } = splitAimed(tokens, isChatter)
+    const hasQuestion = /[?]/.test(leading[1]) || /\b(what|who|when|where|why|how|tell|is|are|does|do|can|could|would|whats|whos)\b/i.test(targets.join(' '))
+    if (!hasQuestion && valid(emotes)) return wall(emotes, tagsIn(targets, isChatter, redirect))
   }
 
   // "LICK spam" — trailing verb. Stricter than the leading form: every non-filler token
@@ -115,9 +127,8 @@ export function detectSpamIntent(args: string, isChatter: (name: string) => bool
   const tokens = tokenize(stripped).filter((t) => !FILLER.has(t.toLowerCase()))
   if (tokens.length === 0) return null
   if (!findEmote(tokens[0])) return null
-  const emotes = emotesIn(tokens)
+  const { emotes, targets } = splitAimed(tokens, isChatter)
   if (!valid(emotes)) return null
-  const targets = tokens.filter((t) => !findEmote(t))
   if (targets.length > MAX_TARGETS) return null
   if (!targets.every((t) => AUDIENCE.has(t.toLowerCase()) || isChatter(t.replace(/^@/, '')))) return null
   return wall(emotes, tagsIn(targets, isChatter, redirect))
