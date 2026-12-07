@@ -1068,6 +1068,7 @@ describe('live-log regressions', () => {
       'the paper trail says otherwise',
       'straight from your own facts file. take it up with past you',
       "yeah still working, you're on question two now, quality control or just bored",
+      'narracott asking twice now so: righteous fire stacking ES still slaps',
     ]) it(`blocks ${JSON.stringify(line.slice(0, 46))}`, () => expect(blocked(line)).toBe(true))
 
     // the same shapes describing the GAME are how tooltips read — they must survive
