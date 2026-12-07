@@ -107,6 +107,18 @@ describe('outgoing send pacer', () => {
     expect(c.ircQueue.length).toBeLessThanOrEqual(50)       // bounded
     expect(c.ircQueue[0].text).toContain("Time's up")       // ...but the held reveal survived
   })
+
+  test('every send passes the outgoing filter (ping opt-out: bare name, no reply thread)', () => {
+    const client = new TwitchClient(
+      { token: 't', clientId: 'c', botUserId: '1', botUsername: 'bot', channels: [] },
+      () => {},
+    )
+    const c = client as unknown as { ircReady: boolean; ircQueue: { text: string; replyTo?: string }[] }
+    c.ircReady = false // hold the queue so it can be inspected
+    client.setOutgoingFilter((_ch, text) => ({ text: text.replace('@quiet', 'quiet'), replyTo: undefined }))
+    client.say('nl_kripp', 'hi @quiet', 'msg-1')
+    expect(c.ircQueue[0]).toMatchObject({ text: 'hi quiet', replyTo: undefined })
+  })
 })
 
 // regression #3: pacer failure backoff

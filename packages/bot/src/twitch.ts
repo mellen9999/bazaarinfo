@@ -1322,7 +1322,15 @@ export class TwitchClient {
 
   // returns the string actually put on the wire (after stripping + truncation) so a
   // caller that logs/echoes its own reply doesn't drift from what chat really saw.
+  // the one place every outgoing line passes: lets index.ts honor per-chatter send rules
+  // (ping opt-out) without each of the ~10 send paths remembering to
+  private outgoing?: (channel: string, text: string, replyTo?: string) => { text: string; replyTo?: string }
+  setOutgoingFilter(fn: (channel: string, text: string, replyTo?: string) => { text: string; replyTo?: string }) { this.outgoing = fn }
+
   async say(channel: string, text: string, replyTo?: string): Promise<string> {
+    if (this.outgoing) {
+      try { ({ text, replyTo } = this.outgoing(channel, text, replyTo)) } catch (e) { log(`outgoing filter failed: ${e}`) }
+    }
     // strip leading command prefixes (/ . ! \) to prevent the bot timing itself out
     text = stripOutgoingCommands(text)
     // count by code points, not utf-16 units: twitch's ~500-char limit counts each

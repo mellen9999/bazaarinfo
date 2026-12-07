@@ -344,6 +344,11 @@ export function cleanupChannel(channel: string) {
   eventCollapseMap.delete(channel)
 }
 
+/** who wrote a still-buffered line — resolves a reply target back to a chatter */
+export function authorOf(channel: string, messageId: string): string | undefined {
+  return buffers.get(channel)?.find((m) => m.messageId === messageId)?.user
+}
+
 export function getRecent(channel: string, count = MAX_SIZE): ChatEntry[] {
   const buf = buffers.get(channel)
   if (!buf) return []

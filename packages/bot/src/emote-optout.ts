@@ -5,7 +5,7 @@
 import * as db from './db'
 
 const BIT = '(?:lick|licks|licking|licked|emote|emotes|wall|walls|bit|bits|spam|tag|tags|tagging|ping|pings|pinging)'
-const OPT_OUT_RE = new RegExp(`\\bopt(?:ing)?[\\s-]*(?:me\\s+)?out\\b.*\\b${BIT}\\b|\\b${BIT}\\b.*\\bopt(?:ing)?[\\s-]*(?:me\\s+)?out\\b|\\b(?:stop|quit|no more|don'?t|do not)\\s+(?:lick|licking|tag|tagging|ping|pinging|spamming)\\s+me\\b`, 'i')
+const OPT_OUT_RE = new RegExp(`\\bopt(?:ing)?[\\s-]*(?:me\\s+)?out\\b.*\\b${BIT}\\b|\\b${BIT}\\b.*\\bopt(?:ing)?[\\s-]*(?:me\\s+)?out\\b|\\b(?:stop|quit|no more|don'?t|do not)\\s+(?:lick|licking|spamming)\\s+me\\b`, 'i')
 const OPT_IN_RE = /\bopt(?:ing)?[\s-]*(?:me\s+)?(?:back\s+)?in\b/i
 
 export const OPTED_OUT_LINE = 'done, emote bits aimed at you land on whoever asked instead. "opt me back in" undoes it'

@@ -9,7 +9,6 @@ describe('handleEmoteOptOut', () => {
     'I wish to opt out from non-consensual lick. Thank you for respecting my autonomy. :)',
     'opt me out of the lick bit',
     'please stop licking me',
-    "don't tag me",
     'can i opt-out of emote walls',
   ])('opts out: %s', (q) => {
     expect(handleEmoteOptOut(q, 'galeru')).toBe(OPTED_OUT_LINE)

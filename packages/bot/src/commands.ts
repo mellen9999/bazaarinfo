@@ -17,6 +17,7 @@ import { isLowValue, isThrowawayReply } from './ai-query'
 import { META_QUERY_RE } from './intents'
 import { detectSpamIntent } from './spam-intent'
 import { handleEmoteOptOut } from './emote-optout'
+import { handlePingOptOut } from './ping-optout'
 import { isPastaRecall, findChatPasta, isConfidentPasta, pastaText } from './pasta'
 import { glossaryAnswer, isBareKeyword, DEFINITIONAL_INTENT, BUILD_INTENT } from './glossary'
 import { isGuildrunCategory, isGrQuery, grKeywordCard, grExactCard, describeGrCard } from './guildrun'
@@ -494,7 +495,7 @@ async function bazaarinfo(args: string, ctx: CommandContext): Promise<string | n
   // resolved here only so the duplicate suppressor never answers a spam ask with a dunk.
   // opting yourself out of (or back into) being the target of emote bits — deterministic,
   // so the answer to "please stop licking me" can never be a joke at their expense
-  const optReply = ctx.user ? handleEmoteOptOut(cleanArgs, ctx.user) : null
+  const optReply = ctx.user ? (handlePingOptOut(cleanArgs, ctx.user) ?? handleEmoteOptOut(cleanArgs, ctx.user)) : null
   if (optReply) return optReply
   const spamWall = detectSpamIntent(cleanArgs, (n) => {
     if (!ctx.channel) return false

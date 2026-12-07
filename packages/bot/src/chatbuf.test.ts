@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach } from 'bun:test'
 import {
   record, recordEvent, getThread, getRecent, getActiveThreads, restoreChat, cleanupChannel,
   setSummarizer, setLessonExtractor, removeMessage, removeUser, removeBotLine, clearRing,
-  restoreSessionId, restoreSummary, getSummary,
+  restoreSessionId, restoreSummary, getSummary, authorOf,
 } from './chatbuf'
 
 // P1: getThread is how a bare "!b" reply-in-thread (and later, a mention's context) finds
@@ -238,5 +238,13 @@ describe('chatbuf record tag', () => {
     const recent = getRecent('tag-test', 10)
     expect(recent[0].tag).toBe('500 bits')
     expect(recent[1].tag).toBeUndefined()
+  })
+})
+
+describe('authorOf', () => {
+  it('resolves a reply target to its chatter', () => {
+    record('author-test', 'ouryounghero', 'dont @ me', 'm-1')
+    expect(authorOf('author-test', 'm-1')).toBe('ouryounghero')
+    expect(authorOf('author-test', 'm-404')).toBeUndefined()
   })
 })

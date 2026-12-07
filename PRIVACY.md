@@ -71,6 +71,7 @@ Everything with a number is auto-pruned daily.
 - **Removal**: request it at [heatsync.org/erase](https://heatsync.org/erase), or email [mellen@heatsync.org](mailto:mellen@heatsync.org) with the Twitch username you want erased. Your stored chat (here and on heatsync.org), command history, ask queries, memos, and facts will be deleted within 7 days.
 - **Channel opt-out**: a broadcaster can disable the bot in their channel at any time by removing it.
 - **Extension opt-out**: a viewer can disable the extension overlay from Twitch's per-channel extension settings.
+- **Ping / emote-bit opt-out**: tell the bot "dont @ me" or "opt me out of licks" and it stops pinging you / aiming emote bits at you. Only your username is stored; "ping me again" / "opt me back in" deletes it.
 
 ## Changes
 

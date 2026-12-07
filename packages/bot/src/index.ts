@@ -50,6 +50,7 @@ import { renderModeration, noteTimeout, isTimedOut, noteDeletedMessage, wasDelet
 import { setControlSender, setControlChannelOps, setHealthProvider } from './control'
 import { startPanel } from './panel-server'
 import { noteChatterEmotes, setBotHeatsyncId } from './hs-emotes'
+import { isPingOptedOut, unpingNames } from './ping-optout'
 
 const CHANNELS_RAW = process.env.TWITCH_CHANNELS ?? process.env.TWITCH_CHANNEL
 const CLIENT_ID = process.env.TWITCH_CLIENT_ID
@@ -605,6 +606,11 @@ const client = new TwitchClient(
   },
 )
 
+// a chatter who asked not to be pinged: bare name, and no reply thread (twitch pings the parent)
+client.setOutgoingFilter((ch, text, replyTo) => {
+  const parent = replyTo ? chatbuf.authorOf(ch, replyTo) : undefined
+  return { text: unpingNames(text), replyTo: parent && isPingOptedOut(parent) ? undefined : replyTo }
+})
 client.setAuthRefresh(doRefresh)
 client.setIrcOnly(['nl_kripp'])
 setModCheck((ch) => client.isModIn(ch))

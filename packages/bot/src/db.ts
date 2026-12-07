@@ -1069,6 +1069,13 @@ const migrations: (() => void)[] = [
       username TEXT PRIMARY KEY,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`)
+  },  // migration 44: ping_optouts — chatters who asked the bot not to @ them. their name goes
+  // out bare and replies to them are not threaded (a twitch reply pings too).
+  () => {
+    db.run(`CREATE TABLE IF NOT EXISTS ping_optouts (
+      username TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`)
   },
 ]
 
@@ -1887,6 +1894,20 @@ export function emoteOptedOutAmong(names: string[]): string[] {
   if (keys.length === 0) return []
   try {
     return (db.query(`SELECT username FROM emote_optouts WHERE username IN (${keys.map(() => '?').join(',')})`).all(...keys) as { username: string }[]).map((r) => r.username)
+  } catch { return [] }
+}
+
+export function setPingOptOut(username: string, out: boolean): void {
+  if (out) db.run('INSERT OR IGNORE INTO ping_optouts (username) VALUES (?)', [username.toLowerCase()])
+  else db.run('DELETE FROM ping_optouts WHERE username = ?', [username.toLowerCase()])
+}
+
+/** which of `names` asked not to be pinged — one query for a whole outgoing line */
+export function pingOptedOutAmong(names: string[]): string[] {
+  const keys = [...new Set(names.map((n) => n.toLowerCase().replace(/^@/, '')))].slice(0, 50)
+  if (keys.length === 0) return []
+  try {
+    return (db.query(`SELECT username FROM ping_optouts WHERE username IN (${keys.map(() => '?').join(',')})`).all(...keys) as { username: string }[]).map((r) => r.username)
   } catch { return [] }
 }
 
