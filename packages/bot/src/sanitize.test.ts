@@ -1009,6 +1009,13 @@ describe('healPunctuation (emote-strip fallout)', () => {
       .toBe('merry chirstmas, may your board have synergy.')
   })
 
+  // regression: "F :3 R :3 ..." shipped as "F:3 R:3", "obviously. :3" as "obviously.:3"
+  it('keeps the space before an emoticon', () => {
+    for (const t of ['F :3 R :3 I :3 E :3 R :3 E :3 N', 'PassTheElf obviously. :3 is a free action', 'hi :3', 'gg :D', 'sure ;)', ':3 hello'])
+      expect(healPunctuation(t)).toBe(t)
+    expect(sanitize('hi :3').text).toBe('hi :3')
+  })
+
   it('drops a separator left dangling at the end', () => {
     expect(healPunctuation('you are already fielding red dragons. ,'))
       .toBe('you are already fielding red dragons.')

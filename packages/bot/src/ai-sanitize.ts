@@ -353,11 +353,11 @@ export function sanitize(text: string, asker?: string, privileged?: boolean, kno
     // fix orphan punctuation left by name removal (e.g. "you, . you" → "you. you")
     s = s.replace(/,\s*\./g, '.').replace(/\s{2,}/g, ' ')
     // a name lifted from just before the punctuation leaves the space behind ("thanks .")
-    if (s !== beforeStrip) s = s.replace(/\s+([.,!?])/g, '$1')
+    if (s !== beforeStrip) s = s.replace(/\s+([.,!?])(?=[\s,.;:!?]|$)/g, '$1')
     // a name at the START takes its separator with it — "@asker, text" and "asker: text"
     // were shipping as ", text" / ": text". only repaired when a name actually came out,
     // so a deliberate em-dash opener ("— stop, actually stop") is left alone.
-    if (s !== beforeStrip) s = s.replace(/^\s*[,;:—–-]+\s*/, '')
+    if (s !== beforeStrip) s = s.replace(/^\s*[,;:—–-]+(?=\s|$)\s*/, '')
     if (lead) s = lead + s
   }
 
@@ -573,9 +573,11 @@ export function plainDashes(text: string): string {
   return text.replace(/\s*[—–]\s*/g, ' - ')
 }
 
+// a separator glued to a following non-space is an emoticon (":3", ":D", ";)"), not
+// stranded punctuation: "hi :3" was shipping as "hi:3", and "F :3 R :3" as "F:3 R:3".
 export function healPunctuation(text: string): string {
   return text
-    .replace(/\s+([,.;:!?])/g, '$1')           // space left before punctuation
+    .replace(/\s+([,.;:!?])(?=[\s,.;:!?]|$)/g, '$1') // space left before punctuation
     .replace(/([,;:])\s*([—–])\s*/g, ' $2 ')   // comma stranded against a dash
     .replace(/([,;:])\1+/g, '$1')              // doubled separators
     .replace(/\s{2,}/g, ' ')
@@ -587,7 +589,7 @@ export function healPunctuation(text: string): string {
     // leading separator with nothing before it — left by stripping whatever opened the
     // line (a pet name, a tic, the asker's own name). a comma/colon never opens a
     // sentence on purpose; a dash can, so dashes are handled only where a name came out.
-    .replace(/^[\s,;:]+/, '')
+    .replace(/^(?:\s|[,;:](?=[\s,;:]|$))+/, '')
     .trim()
 }
 
