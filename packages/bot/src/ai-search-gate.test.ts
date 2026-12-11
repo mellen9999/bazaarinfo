@@ -315,7 +315,7 @@ describe('searchTools', () => {
   it('scopes an owned poe2 ask to the poe2 sources', () => {
     const [tool] = gate.searchTools('poe2')
     expect(tool.allowed_domains).toEqual([...gate.SEARCH_DOMAINS.poe2])
-    expect(tool.max_uses).toBe(1)
+    expect(tool.max_uses).toBe(2)
   })
   it('leaves every other ask on the open web', () => {
     expect(gate.searchTools(null)).toBe(gate.WEB_SEARCH_TOOL)
@@ -325,7 +325,8 @@ describe('searchTools', () => {
 
 describe('SEARCH_TALK — search plumbing', () => {
   it('catches the model narrating its tool limits', () => {
-    for (const t of ['The search tool call limit got hit on the retry', 'my search came back empty', 'ran out of searches', "I don't have fresh results"]) expect(gate.SEARCH_TALK.test(t)).toBe(true)
+    for (const t of ['The search tool call limit got hit on the retry', 'my search came back empty', 'ran out of searches', "I don't have fresh results",
+      'search already used once (errored on parsing)', 'only had the one search in me', 'no more searches available']) expect(gate.SEARCH_TALK.test(t)).toBe(true)
   })
   it('keeps "looked it up" and ordinary search words', () => {
     for (const t of ['looked it up: spark got nerfed in 1.0', 'use the search bar on bazaardb', 'my search found the 1.0 notes']) expect(gate.SEARCH_TALK.test(t)).toBe(false)

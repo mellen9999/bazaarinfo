@@ -38,7 +38,9 @@ export const SEARCH_DOMAINS: Readonly<Record<string, readonly string[]>> = {
 /** The search tool for an ask — scoped to the owning game's sources when it has a list. */
 export function searchTools(game: string | null | undefined): Record<string, unknown>[] {
   const domains = game ? SEARCH_DOMAINS[game] : undefined
-  return domains ? [{ ...WEB_SEARCH_TOOL[0], allowed_domains: [...domains] }] : WEB_SEARCH_TOOL
+  // two searches, not one: a scoped poe2 ask often needs the notes AND a guide, and capped at
+  // one the model narrated the cap to chat ("only had the one search in me") in 2 of 3 evals
+  return domains ? [{ ...WEB_SEARCH_TOOL[0], max_uses: 2, allowed_domains: [...domains] }] : WEB_SEARCH_TOOL
 }
 
 // positive rule only. the old hint listed what NOT to search ("never for opinions, banter,
@@ -74,7 +76,7 @@ export function searchHint(query: string, liveOther = false): string {
 // tool call limit got hit" — live in search-eval 2026-12-11), "doesn't need a
 // search", "a second search", "web search fixes"). only checked when the tool was offered
 // on that ask, so "use the search bar on bazaardb" in an ordinary answer is never touched.
-export const SEARCH_TALK = /\b(?:no|not|didn'?t|did not|doesn'?t|does not|don'?t|do not|without)\s+(?:(?:need(?:s|ed)?|require[sd]?)\s+(?:to\s+|a\s+|any\s+|another\s+)?)?(?:(?:force|run|do)\s+(?:a\s+)?)?(?:second\s+|web\s+)?search(?:es|ing)?\b|\bsearch(?:es)?\s+(?:needed|required|necessary|fixes|won'?t)\b|\b(?:second|another|extra)\s+search\b|\bweb\s+search\b|\bsearch\s+(?:tool|limit|calls?|quota|cap)\b|\btool\s+calls?\b|\bran out of searches\b|\b(?:my|the)\s+search(?:es)?\s+(?:came back|turned up nothing|returned nothing|didn'?t|did not|failed|hit)\b|\bfresh results\b/i
+export const SEARCH_TALK = /\b(?:no|not|didn'?t|did not|doesn'?t|does not|don'?t|do not|without)\s+(?:(?:need(?:s|ed)?|require[sd]?)\s+(?:to\s+|a\s+|any\s+|another\s+)?)?(?:(?:force|run|do)\s+(?:a\s+)?)?(?:second\s+|web\s+)?search(?:es|ing)?\b|\bsearch(?:es)?\s+(?:needed|required|necessary|fixes|won'?t)\b|\b(?:second|another|extra)\s+search\b|\bweb\s+search\b|\bsearch\s+(?:tool|limit|calls?|quota|cap)\b|\btool\s+calls?\b|\bran out of searches\b|\b(?:my|the)\s+search(?:es)?\s+(?:came back|turned up nothing|returned nothing|didn'?t|did not|failed|hit)\b|\bfresh results\b|\bsearch(?:es)?\s+(?:already|in me|available)\b|\b(?:the|one)\s+search\s+in\s+me\b|\bmore\s+searches\b|\bonly\s+(?:had|got|get)\s+(?:the\s+)?one\s+search\b/i
 
 // last-attempt fallback: drop the clause that talks about searching and keep the answer.
 // returns '' when nothing worth sending is left (the caller treats that as a miss).
