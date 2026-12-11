@@ -69,7 +69,7 @@ export function isUngroundedGame(game: string | null | undefined): boolean {
 // short forms chat actually types → the title steam/wikipedia know. OTHER_GAME_RE in
 // ai-query.ts is the trigger; this maps its captures to a searchable name.
 const ALIASES: Record<string, string> = {
-  poe: 'Path of Exile', 'poe2': 'Path of Exile 2', d2: 'Diablo II', d3: 'Diablo III', d4: 'Diablo IV', diablo: 'Diablo IV',
+  poe: 'Path of Exile', 'poe2': 'Path of Exile 2', 'poe 2': 'Path of Exile 2', d2: 'Diablo II', d3: 'Diablo III', d4: 'Diablo IV', diablo: 'Diablo IV',
   'diablo 2': 'Diablo II', 'diablo ii': 'Diablo II', 'diablo 3': 'Diablo III', 'diablo iii': 'Diablo III',
   'diablo 4': 'Diablo IV', 'diablo iv': 'Diablo IV',
   wow: 'World of Warcraft', warcraft: 'World of Warcraft', lol: 'League of Legends', league: 'League of Legends',

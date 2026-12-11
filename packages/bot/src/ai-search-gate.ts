@@ -28,7 +28,7 @@ export const WEB_SEARCH_TOOL = [{ type: 'web_search_20260209', name: 'web_search
 // just banter", 11 times in three weeks. the gate below keeps those asks off the tool in
 // code, so the list is gone rather than reworded; SEARCH_TALK backstops the rest.
 export const SEARCH_HINT =
-  'WEB SEARCH: you can search once, for a verifiable real-world or other-game fact you are not certain of (dates, events, patch/ability details, stats, names). Answer in your own words, one line, no urls or site names; you may say you looked it up. Never comment on whether you searched.'
+  'WEB SEARCH: you can search once, for a verifiable real-world or other-game fact you are not certain of (dates, events, patch/ability details, stats, names). Results mix old and new pages: trust the newest dated one, and weigh it against today\'s date (a "no date yet" or "delayed" article is stale once a newer one names a date). Answer in your own words, one line, no urls or site names; you may say you looked it up. Never comment on whether you searched.'
 
 // a named other game is where memory goes stale fastest: live 2026-11-25 the bot was offered
 // the tool 4 times, searched 0, and told chat deadlock's nurse harrow (added oct 2026) "isn't
@@ -115,6 +115,12 @@ export function searchEligible(query: string, build: Build, inFlight: number, se
   if (build.contextSections.some((s) => grounding.has(s.name))) return false
   if (NOT_SEARCHABLE_RE.test(query) && !otherGame) return false
   return true
+}
+
+/** The query the model searched, for the log: a wrong searched answer is undiagnosable without it. */
+export function searchQuery(content: { type: string; input?: unknown }[] | undefined): string {
+  const q = (content?.find((b) => b.type === 'server_tool_use')?.input as { query?: unknown } | undefined)?.query
+  return typeof q === 'string' ? q.slice(0, 120) : ''
 }
 
 /**

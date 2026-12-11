@@ -206,7 +206,22 @@ describe('searchHint', () => {
     expect(h).toMatch(/pick, recommendation/)
     expect(h).toMatch(/never say something in it does not exist without searching/)
   })
+  it('treats poe2 as another game (live 2026-12-11: "poe2 already released" on 1.0 launch day)', () => {
+    for (const q of ['how long till the poe2 release?', 'when poe 2 release?', 'when does path of exile 2 1.0 drop?'])
+      expect(gate.searchHint(q)).toMatch(/out of date/)
+  })
+  it('tells the model to trust the newest dated result', () => {
+    expect(gate.SEARCH_HINT).toMatch(/newest dated/)
+  })
   it('keeps the plain hint for a real-world ask', () => {
     expect(gate.searchHint('when is blizzcon 2026')).toBe(gate.SEARCH_HINT)
+  })
+})
+
+describe('searchQuery', () => {
+  it('pulls the searched query for the log', () => {
+    expect(gate.searchQuery([{ type: 'text' }, { type: 'server_tool_use', input: { query: 'poe2 1.0 release date' } }])).toBe('poe2 1.0 release date')
+    expect(gate.searchQuery([{ type: 'text' }])).toBe('')
+    expect(gate.searchQuery(undefined)).toBe('')
   })
 })

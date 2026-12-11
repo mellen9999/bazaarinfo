@@ -35,6 +35,8 @@ describe('game-dossier', () => {
 
   it('chat short forms map to the searchable title', () => {
     expect(canonicalGameName('poe')).toBe('Path of Exile')
+    expect(canonicalGameName('poe2')).toBe('Path of Exile 2')
+    expect(canonicalGameName('poe 2')).toBe('Path of Exile 2')
     expect(canonicalGameName('D4')).toBe('Diablo IV')
     expect(canonicalGameName('bg3')).toBe("Baldur's Gate 3")
     expect(canonicalGameName('Elden Ring')).toBe('Elden Ring')
