@@ -9,7 +9,7 @@
 // needs ANTHROPIC_API_KEY (auto-loaded from ~/bazaarinfo-prod/.env). ~15 calls, a handful of
 // searches: ~$0.30 a run. isolated temp db, the bot's data is untouched.
 import { initDb } from '../packages/bot/src/db'
-import { SMART_MODEL, thinkingOff } from '../packages/bot/src/models'
+import { SMART_MODEL, noThinking } from '../packages/bot/src/models'
 import { loadStore } from '../packages/bot/src/store'
 import { buildSystemPrompt, buildUserMessage } from '../packages/bot/src/ai-context'
 import { searchEligible, finalText, searchHint, searchTools, SEARCH_DOMAINS, SEARCH_MAX_TOKENS, SEARCH_TIMEOUT } from '../packages/bot/src/ai-search-gate'
@@ -61,7 +61,7 @@ for (const [ask, want] of CASES) {
     body: JSON.stringify({
       model: SMART_MODEL,
       max_tokens: SEARCH_MAX_TOKENS,
-      thinking: thinkingOff(SMART_MODEL),
+      ...noThinking(SMART_MODEL),
       system: [{ type: 'text', text: system }],
       tools: searchTools(build.owningGame),
       messages: [{ role: 'user', content: `${build.text}\n\n${searchHint(ask)}` }],
