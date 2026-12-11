@@ -8,6 +8,7 @@ import { buildUserMessage } from './ai-build'
 import { setChannelGame } from './ai-cache'
 import { __setPoe2Cards } from './poe2'
 import { __setPoe2Prices } from './poe2-prices'
+import { __setPoe2Patch } from './poe2-patch'
 
 beforeAll(async () => {
   initDb(':memory:')
@@ -16,7 +17,12 @@ beforeAll(async () => {
     { n: 'Headhunter', k: 'unique', b: 'Belt (Heavy Belt)', r: '50', x: '+(40-60) to maximum Life' },
     { n: 'Rage', k: 'gem', x: 'builds rage when you hit' },
     { n: 'Stormweaver', k: 'ascendancy', b: 'Sorceress', x: 'notables: Constant Gale' },
+    { n: 'Spark', k: 'gem', b: 'intelligence', x: 'sparking projectiles' },
   ])
+  __setPoe2Patch([{
+    id: 683, v: '1.0.0', d: '2026-12-08', title: '1.0.0 Patch Notes',
+    lines: [{ h: 'Skill Changes > Elemental Skill Changes', t: 'Spark: Projectiles fired at the same time can Hit the same target no more than once every 1 second (previously 0.66 seconds).' }],
+  }])
   setChannelGame('poe2live', 'Path of Exile 2')
   setChannelGame('bazaarlive', 'The Bazaar')
   setChannelGame('poe1live', 'Path of Exile')
@@ -98,6 +104,29 @@ describe('poe2 ownership in the prompt', () => {
     expect(r.text).toContain('1 divine = 35.4 chaos = 1056 exalted')
     expect(r.hasGameData).toBe(true)
     __setPoe2Prices(null)
+  })
+
+  it('a change ask gets the patch-note section at the never-evict tier, ahead of the card', () => {
+    const r = ask('was spark nerfed in 1.0', 'poe2live')
+    expect(names(r)).toContain('poe2Patch')
+    expect(names(r).indexOf('poe2Patch')).toBeLessThan(names(r).indexOf('poe2'))
+    expect(r.text).toContain('PoE2 patch notes (GGG; 1.0.0 posted 2026-12-08)')
+    expect(r.text).toContain('Spark: Projectiles fired at the same time')
+    expect(r.hasGameData).toBe(true)
+    expect(r.contextSections.find((s) => s.name === 'poe2Patch')?.len).toBeGreaterThan(100)
+  })
+
+  it('naming poe2 is enough for the patch section from any channel', () => {
+    expect(names(ask('was spark nerfed in poe2 1.0', 'bazaarlive'))).toContain('poe2Patch')
+  })
+
+  it('no change intent, no patch section; no match, no patch section', () => {
+    expect(names(ask('what does spark do', 'poe2live'))).not.toContain('poe2Patch')
+    expect(names(ask('was the zebra boss nerfed in poe2 1.0', 'poe2live'))).not.toContain('poe2Patch')
+  })
+
+  it('the home game is untouched: no poe2 signal, no patch section', () => {
+    expect(names(ask('was spark nerfed in 1.0', 'bazaarlive'))).not.toContain('poe2Patch')
   })
 
   it('the verified PoE2 KNOWLEDGE line rides a poe2 ask', () => {

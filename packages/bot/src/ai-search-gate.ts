@@ -111,7 +111,7 @@ export const OPINION_RE = /\b(?:your|you)\b[^?]{0,40}\b(?:favou?rite|opinion|rat
 // ambient sections (the live board, the on-stream game's dossier) are NOT here: they ride
 // along on every ask during a stream and say nothing about a real-world fact.
 export const GROUNDING_SECTIONS: ReadonlySet<string> = new Set([
-  'weather', 'clock', 'shirt', 'schedule', 'worldCup', 'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices',
+  'weather', 'clock', 'shirt', 'schedule', 'worldCup', 'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices', 'poe2Patch',
   'patch', 'patchNotes', 'officialEvent', 'triviaRef', 'triviaStandings', 'self', 'gameBlock',
 ])
 // when the ask NAMES another game, only data about that game (or the bot) grounds it. the
@@ -119,13 +119,20 @@ export const GROUNDING_SECTIONS: ReadonlySet<string> = new Set([
 // bazaar item, "when does the poe2 league start" hit the stream schedule — and would close
 // the gate on exactly the asks it exists for.
 const OTHER_GAME_GROUNDING: ReadonlySet<string> = new Set([
-  'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices', 'triviaRef', 'triviaStandings', 'self',
+  'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices', 'poe2Patch', 'triviaRef', 'triviaStandings', 'self',
 ])
 // poe2 data says what a thing IS (a unique's mods, a gem's text, today's price) — it is the
 // whole answer to a lookup and none of the answer to "is it good": that is a meta take, and
 // the wiki carries no meta. on those asks the poe2 sections stop closing the gate.
 const POE2_SECTIONS: ReadonlySet<string> = new Set(['poe2', 'poe2Prices'])
-const META_ASK_RE = /\b(?:best|worst|meta|tier ?list|strongest|weakest|op|broken|nerf(?:ed|s)?|buff(?:ed|s)?|recommend\w*|viable|better|good|bad|strong|weak|farm(?:ing)?|builds?|league ?start(?:er)?|should i)\b/i
+const META_WORDS = 'best|worst|meta|tier ?list|strongest|weakest|op|broken|recommend\\w*|viable|better|good|bad|strong|weak|farm(?:ing)?|builds?|league ?start(?:er)?|should i'
+const BALANCE_WORDS = 'nerf(?:ed|s)?|buff(?:ed|s)?'
+const META_ASK_RE = new RegExp(`\\b(?:${META_WORDS}|${BALANCE_WORDS})\\b`, 'i')
+// the patch-note section answers "was X nerfed" / "what changed for X" outright: a matched
+// line is the fact asked for. so the balance words that make a poe2 ask meta above do NOT
+// stop it grounding — only a real opinion ask ("is X good after the nerf") still searches.
+const POE2_PATCH_SECTION = 'poe2Patch'
+const PATCH_META_ASK_RE = new RegExp(`\\b(?:${META_WORDS})\\b`, 'i')
 // during a live stream the subject exclusion still guards chat / the streamer — only the
 // Bazaar-ish words in NOT_SEARCHABLE_RE ("board", "build", "points") stop counting, because
 // on another game's stream they mean that game
@@ -158,7 +165,9 @@ export function searchEligible(query: string, build: Build, inFlight: number, se
   if (build.hasGameData && !otherGame) return false
   const grounding = otherGame ? OTHER_GAME_GROUNDING : GROUNDING_SECTIONS
   const meta = otherGame && META_ASK_RE.test(query)
-  if (build.contextSections.some((s) => grounding.has(s.name) && !(meta && POE2_SECTIONS.has(s.name)))) return false
+  const patchMeta = otherGame && PATCH_META_ASK_RE.test(query)
+  if (build.contextSections.some((s) => grounding.has(s.name)
+    && !(meta && POE2_SECTIONS.has(s.name)) && !(patchMeta && s.name === POE2_PATCH_SECTION))) return false
   if (!named && (liveOther ? LIVE_SUBJECT_RE : NOT_SEARCHABLE_RE).test(query)) return false
   return true
 }

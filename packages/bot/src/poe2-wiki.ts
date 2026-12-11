@@ -37,6 +37,9 @@ const GEM_CAP = 260
 
 // --- text cleaning (pure) ---
 
+/** lowercase, apostrophes gone, everything else non-alphanumeric → one space: the matching form of a name or query. */
+export const norm = (s: string): string => s.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()
+
 const NAMED: Record<string, string> = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '-', mdash: '-', minus: '-',
 }

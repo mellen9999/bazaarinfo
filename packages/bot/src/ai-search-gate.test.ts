@@ -332,3 +332,30 @@ describe('SEARCH_TALK — search plumbing', () => {
     for (const t of ['looked it up: spark got nerfed in 1.0', 'use the search bar on bazaardb', 'my search found the 1.0 notes']) expect(gate.SEARCH_TALK.test(t)).toBe(false)
   })
 })
+
+describe('poe2 patch-note section as grounding', () => {
+  const patch = { hasGameData: true, contextSections: [{ name: 'poe2Patch', len: 900 }] }
+  const live = (q: string) => gate.searchEligible(q, { ...plain, ...patch }, 0, 0, true)
+
+  it('a matched patch line answers a change ask outright — nerf/buff words do not reopen the search', () => {
+    expect(eligible('was spark nerfed in poe2 1.0', patch)).toBe(false)
+    expect(eligible('did they buff stormweaver in poe2', patch)).toBe(false)
+    expect(eligible('what changed for lich in poe2', patch)).toBe(false)
+    expect(live('was spark nerfed in 1.0')).toBe(false)
+  })
+
+  it('…but an opinion ask still searches: the notes say what changed, not whether it is good now', () => {
+    expect(eligible('is spark still good after the nerf in poe2', patch)).toBe(true)
+    expect(eligible('whats the best spark build after the 1.0 patch in poe2', patch)).toBe(true)
+    expect(live('should i play spark after the nerf')).toBe(true)
+  })
+
+  it('no patch section, no grounding: a change ask with no matched line is offered the search', () => {
+    expect(eligible('was the new boss nerfed in poe2 1.0')).toBe(true)
+    expect(eligible('was spark nerfed in poe2 1.0', { contextSections: [{ name: 'poe2', len: 600 }] })).toBe(true)
+  })
+
+  it('the card sections keep their meta rule: a balance word still reopens the search for them', () => {
+    expect(eligible('is spark nerfed in poe2', { contextSections: [{ name: 'poe2', len: 600 }] })).toBe(true)
+  })
+})

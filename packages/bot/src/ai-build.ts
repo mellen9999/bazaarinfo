@@ -259,7 +259,7 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   const poe2Named = isPoe2Query(query)
   const poe2Asked = (poe2Named || isPoe2Category(getChannelGame(ctx.channel)))
     && !/\bbazaar\b/i.test(query) && !isHsCardQuery(query) && !isGrQuery(query)
-  const poe2 = poe2Asked ? poe2Context(query) : { text: '', prices: '', grounded: false }
+  const poe2 = poe2Asked ? poe2Context(query) : { text: '', prices: '', patch: '', grounded: false }
   const poe2Owns = poe2Asked && (poe2Named || poe2.grounded
     || !(entities.cards.length > 0 || entities.monsters.length > 0 || !!entities.hero))
   if (poe2Owns) {
@@ -274,6 +274,7 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   }
   const poe2Line = poe2Owns && poe2.text ? `\n${poe2.text}` : ''
   const poe2PricesLine = poe2Owns && poe2.prices ? `\n${poe2.prices}` : ''
+  const poe2PatchLine = poe2Owns && poe2.patch ? `\n${poe2.patch}` : ''
 
   // channel voice — how chat actually talks (compact for game Qs, full for banter)
   const voiceLine = getChannelVoiceContext(ctx.channel, entities.isGame)
@@ -945,6 +946,8 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     { name: 'guildrun', text: grLine, base: -104.35 },
     // path of exile 2: the same never-evict tier — a game whose 1.0 patch is newer than the
     // model has no safe memory, and the live price is wrong by construction from memory
+    // a change ask ("was spark nerfed") is answered by the notes: ahead of the entity card
+    { name: 'poe2Patch', text: poe2PatchLine, base: -104.345 },
     { name: 'poe2', text: poe2Line, base: -104.34 },
     { name: 'poe2Prices', text: poe2PricesLine, base: -104.33 },
     // the on-stream game's dossier: what "this game" means right now. same tier — a

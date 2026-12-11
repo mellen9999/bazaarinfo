@@ -3,8 +3,9 @@ import { resolve } from 'path'
 import { log } from './log'
 import { STOP_WORDS, ENTITY_SKIP, COMMON_WORDS } from './ai-query'
 import { writeAtomic } from './fs-util'
-import { fetchPoe2Wiki, fetchPoe2Keywords, type Poe2Card, type Poe2Kind } from './poe2-wiki'
+import { fetchPoe2Wiki, fetchPoe2Keywords, norm, type Poe2Card, type Poe2Kind } from './poe2-wiki'
 import { getPoe2PricesLine, isPoe2EconIntent } from './poe2-prices'
+import { isPoe2PatchIntent, poe2PatchSection, refreshPoe2PatchIfNeeded } from './poe2-patch'
 
 // Path of Exile 2 grounding — 1.0 launched 2026-12-11 and kripp (a famous PoE streamer)
 // plays it, so chat asks about uniques, gems, ascendancies and prices constantly. the
@@ -13,7 +14,8 @@ import { getPoe2PricesLine, isPoe2EconIntent } from './poe2-prices'
 // failure guildrun.ts exists for, and the same fix: real data in the prompt.
 //
 // sources (docs/poe2.md): poe2wiki cargo API for entities (poe2-wiki.ts), poe.ninja for
-// prices (poe2-prices.ts). the wiki lags brand-new content by days, so the context says so
+// prices (poe2-prices.ts), GGG's own patch notes (poe2-patch.ts). the wiki lags brand-new
+// content by days, so the context says so
 // and a MISS adds no section at all — an unmatched poe2 ask stays eligible for web search
 // (ai-search-gate.ts) instead of being told "you have the data, nothing matched".
 //
@@ -137,6 +139,7 @@ async function refreshKeywords(): Promise<void> {
 
 /** non-blocking, same contract as refreshGuildrunIfNeeded — this turn answers from what we have. */
 export function refreshPoe2IfNeeded(): void {
+  refreshPoe2PatchIfNeeded() // its own 1h clock: the notes move faster than the card TTL below
   loadDisk()
   const now = Date.now()
   if (!refreshing && now >= nextAttempt && (!cache || now - cache.fetchedAt >= TTL_MS)) {
@@ -159,7 +162,6 @@ export function refreshPoe2IfNeeded(): void {
 
 // --- name matching ---
 
-const norm = (s: string): string => s.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()
 const squash = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
 
 // names that are also ordinary chat words. "rage", "spark", "grace", "chaos" pass through
@@ -343,12 +345,14 @@ export interface Poe2Ctx {
   text: string
   /** the live prices line ('' unless this is an econ ask and the market has data) */
   prices: string
+  /** GGG patch-note lines about the entities asked ('' unless a change ask matched a line) */
+  patch: string
   /** true only when real data went into the prompt — what licenses the stat guards to relax */
   grounded: boolean
 }
 
 /**
- * Grounding for a poe2-shaped ask. Both parts are '' on a miss: no "data loaded but
+ * Grounding for a poe2-shaped ask. Every part is '' on a miss: no "data loaded but
  * nothing matched" line like guildrun's, because a poe2 ask we could not resolve should be
  * answered by a web search, and any section would tell the search gate it is grounded.
  */
@@ -365,7 +369,9 @@ export function poe2Context(query: string): Poe2Ctx {
     const head = `PoE2 data (poe2wiki${cache?.version ? `, patch ${cache.version}` : ''}${glossary}; relay it, never invent stats or effects; the wiki lags new 1.0 content, so absent is not nonexistent; (a-b) = roll range):`
     text = `${head}\n${cards.map(describePoe2Card).join('\n')}`.slice(0, CONTEXT_CAP)
   }
-  return { text, prices, grounded: !!(text || prices) }
+  // a change ask ("was spark nerfed in 1.0") is an ask by definition, so ambient-word names count
+  const patch = isPoe2PatchIntent(query) ? poe2PatchSection(query, findPoe2Cards(query, true).map((c) => c.n)) : ''
+  return { text, prices, patch, grounded: !!(text || prices || patch) }
 }
 
 /** every loaded card, for the trivia generators (read-only: never mutate the array). */

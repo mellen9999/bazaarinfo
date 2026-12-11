@@ -4,6 +4,7 @@ import {
   stripPoe2Name, poe2KeywordCard, poe2Cards, poe2Available, __setPoe2Cards, type Poe2Card,
 } from './poe2'
 import { __setPoe2Prices, type Poe2Prices } from './poe2-prices'
+import { __setPoe2Patch } from './poe2-patch'
 
 const CARDS: Poe2Card[] = [
   { n: 'Headhunter', k: 'unique', b: 'Belt (Heavy Belt)', r: '50', x: 'implicit Has (1-2) Charm Slots | +(40-60) to maximum Life', l: 'The head is where the Man is.' },
@@ -19,7 +20,16 @@ const CARDS: Poe2Card[] = [
   { n: "Atziri's Assets", k: 'keystone', x: 'extra reward' },
 ]
 
-beforeAll(() => __setPoe2Cards(CARDS, '1.0.0'))
+beforeAll(() => {
+  __setPoe2Cards(CARDS, '1.0.0')
+  __setPoe2Patch([{
+    id: 683, v: '1.0.0', d: '2026-12-08', title: '1.0.0 Patch Notes',
+    lines: [
+      { h: 'Skill Changes > Elemental Skill Changes', t: 'Spark: Projectiles fired at the same time can Hit the same target no more than once every 1 second (previously 0.66 seconds).' },
+      { h: 'Ascendancy Changes > Stormweaver', t: 'The Elemental Storm skill now deals 20% more damage.' },
+    ],
+  }])
+})
 
 describe('isPoe2Query / isPoe2Category', () => {
   it.each(['what does headhunter do in poe2', 'poe 2 spark', 'path of exile 2 league start', 'is stormweaver good', 'huntress or ranger', 'Path of Exile II build'])('poe2-shaped: %s', (q) => {
@@ -151,7 +161,30 @@ describe('poe2Context', () => {
   })
 
   it('a miss is totally empty — no "nothing matched" line, so the search gate keeps the ask', () => {
-    expect(poe2Context('what is the airspeed of a swallow poe2')).toEqual({ text: '', prices: '', grounded: false })
+    expect(poe2Context('what is the airspeed of a swallow poe2')).toEqual({ text: '', prices: '', patch: '', grounded: false })
+  })
+
+  it('a change ask adds the patch-note lines beside (and independent of) the card', () => {
+    const c = poe2Context('was spark nerfed in 1.0')
+    expect(c.patch).toContain('PoE2 patch notes (GGG; 1.0.0 posted 2026-12-08)')
+    expect(c.patch).toContain('Spark: Projectiles fired at the same time')
+    expect(c.text).toContain('Spark — poe2 skill gem') // the ambient name counts: a change ask is an ask
+    expect(c.grounded).toBe(true)
+  })
+
+  it('a patch line alone grounds, even where no card matched (the lich ascendancy has a heading, not a card)', () => {
+    const c = poe2Context('what changed for stormweaver in poe2')
+    expect(c.patch).toContain('The Elemental Storm skill now deals 20% more damage')
+  })
+
+  it('no change intent → no patch section: a plain lookup never drags the notes in', () => {
+    expect(poe2Context('what does spark do in poe2').patch).toBe('')
+  })
+
+  it('a change ask that matches no line gets no patch section (and is not grounded by it)', () => {
+    const c = poe2Context('was the zebra boss nerfed in poe2 1.0')
+    expect(c.patch).toBe('')
+    expect(c.grounded).toBe(false)
   })
 
   it('stays within the section cap however long the cards are', () => {
