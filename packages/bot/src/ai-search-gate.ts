@@ -27,8 +27,10 @@ export const WEB_SEARCH_TOOL = [{ type: 'web_search_20260209', name: 'web_search
 // the stale-web twin of stale memory: live 2026-12-10 a poe2 search surfaced "1.0 delayed, no
 // date yet" pages a month after the date was announced. an ask a game owns searches that
 // game's own sites, its wiki and db, the market, and the guide sites chat actually cites.
+// every entry must be crawlable by the search tool: one blocked domain 400s the WHOLE request
+// (reddit.com does — verified 2026-12-11 with scripts/search-eval.ts; rerun it after edits).
 export const SEARCH_DOMAINS: Readonly<Record<string, readonly string[]>> = {
-  poe2: ['pathofexile.com', 'pathofexile2.com', 'poe2wiki.net', 'poe2db.tw', 'poe.ninja', 'maxroll.gg', 'mobalytics.gg', 'reddit.com'],
+  poe2: ['pathofexile.com', 'pathofexile2.com', 'poe2wiki.net', 'poe2db.tw', 'poe.ninja', 'maxroll.gg', 'mobalytics.gg'],
 }
 
 /** The search tool for an ask — scoped to the owning game's sources when it has a list. */
