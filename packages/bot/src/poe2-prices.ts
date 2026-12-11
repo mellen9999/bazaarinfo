@@ -170,6 +170,9 @@ export function isPoe2EconIntent(q: string): boolean {
 // --- fetch + cache ---
 
 let cache: Poe2Prices | null = null
+// the current league exists but its market is empty (launch day). a fact worth stating: left
+// unsaid, the model searched and quoted the LAST league's divine price as today's.
+let emptyLeague: { league: string; at: number } | null = null
 let nextAttempt = 0 // earliest time the next refresh may start
 let inflight: Promise<void> | null = null
 
@@ -208,9 +211,13 @@ export async function fetchPoe2Prices(first: () => void = () => {}, leagueOverri
       continue
     }
     if (!parsed) {
-      if (type === TYPES[0]) return null // empty league: nothing to say, and no reason to ask for the rest
+      if (type === TYPES[0]) {
+        emptyLeague = { league, at: Date.now() }
+        return null // empty league: no reason to ask for the rest
+      }
       continue
     }
+    emptyLeague = null
     out = mergePrices(out, league, parsed)
     // publish as we go: Currency answers the ask that matters while the rest still loads
     cache = out
@@ -253,12 +260,15 @@ export function hasPoe2Prices(): boolean {
 }
 
 /** the prompt line for an econ ask — '' when there is nothing honest to say. */
-export function getPoe2PricesLine(query: string): string {
-  return formatPoe2Prices(cache, query)
+export function getPoe2PricesLine(query: string, now = Date.now()): string {
+  const line = formatPoe2Prices(cache, query, now)
+  if (line || !emptyLeague || now - emptyLeague.at > MAX_STALE_MS) return line
+  return `PoE2 prices (poe.ninja): the current league, ${emptyLeague.league}, has no trades indexed yet — a brand-new market. older leagues' prices don't carry over, so quote none.`
 }
 
 /** test seam */
-export function __setPoe2Prices(p: Poe2Prices | null): void {
+export function __setPoe2Prices(p: Poe2Prices | null, empty: { league: string; at: number } | null = null): void {
   cache = p
+  emptyLeague = empty
   nextAttempt = Date.now() + TTL_MS
 }

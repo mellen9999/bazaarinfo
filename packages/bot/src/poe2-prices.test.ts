@@ -131,3 +131,21 @@ describe('isPoe2EconIntent', () => {
     expect(isPoe2EconIntent(q)).toBe(false)
   })
 })
+
+describe('empty current league', () => {
+  it('says the new market is empty instead of leaving room for an old league price', () => {
+    __setPoe2Prices(null, { league: 'Conquerors of Wraeclast', at: Date.now() })
+    const line = getPoe2PricesLine('how much is a divine')
+    expect(line).toContain('Conquerors of Wraeclast')
+    expect(line).toMatch(/no trades indexed yet/)
+    expect(line).not.toMatch(/\d+ chaos/)
+  })
+  it('real prices win once the market fills', () => {
+    __setPoe2Prices({ ...PRICES, fetchedAt: Date.now() }, null)
+    expect(getPoe2PricesLine('how much is a divine')).toMatch(/updated \d+m ago/)
+  })
+  it('a stale empty note drops out', () => {
+    __setPoe2Prices(null, { league: 'Conquerors of Wraeclast', at: Date.now() - 7 * 60 * 60 * 1000 })
+    expect(getPoe2PricesLine('how much is a divine')).toBe('')
+  })
+})
