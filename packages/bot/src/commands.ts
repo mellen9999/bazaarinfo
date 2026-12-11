@@ -21,7 +21,7 @@ import { handlePingOptOut } from './ping-optout'
 import { isPastaRecall, findChatPasta, isConfidentPasta, pastaText } from './pasta'
 import { glossaryAnswer, isBareKeyword, DEFINITIONAL_INTENT, BUILD_INTENT } from './glossary'
 import { isGuildrunCategory, isGrQuery, grKeywordCard, grExactCard, describeGrCard } from './guildrun'
-import { isPoe2Query, isPoe2Category, poe2ExactCard, stripPoe2Name, describePoe2Card } from './poe2'
+import { isPoe2Query, isPoe2Category, poe2ExactCard, poe2KeywordCard, stripPoe2Name, describePoe2Card } from './poe2'
 import { enchantAnswer } from './enchants'
 import { getThread } from './chatbuf'
 import { RESERVED_SUBS } from './self'
@@ -624,6 +624,15 @@ async function bazaarinfo(args: string, ctx: CommandContext): Promise<string | n
           return withSuffix(line + ' | ' + getTriviaScore(ctx.channel), suffix)
         }
         return withSuffix(line, suffix)
+      }
+    }
+    // poe2 owns the term: "!b ignite", "what is freeze" on a poe2 stream (or named) answers
+    // from the game's own glossary BEFORE the bazaar one — same words, different rules
+    if (poe2Ask && !store.exact(cleanArgs.trim())) {
+      const kw = poe2KeywordCard(cleanArgs)
+      if (kw) {
+        try { db.logCommand(ctx, 'glossary', cleanArgs, 'poe2') } catch {}
+        return withSuffix(describePoe2Card(kw), suffix)
       }
     }
     const gloss = glossaryAnswer(cleanArgs)

@@ -4568,6 +4568,68 @@ describe('poe2 routing', () => {
     expect(r ?? '').not.toContain('poe2')
   })
 
+  // the game's own glossary: "freeze" exists in BOTH games with different rules
+  const kwCards = [
+    ...cards,
+    { n: 'Freeze', k: 'keyword' as const, x: 'Freeze is an Ailment that causes targets to be unable to move or act.' },
+    { n: 'Ignite', k: 'keyword' as const, x: 'Ignite is an Ailment that deals Fire damage over time.' },
+    { n: 'Freeze', k: 'support' as const, x: 'Supports Cold skills.' },
+  ]
+
+  it('a keyword on a live poe2 stream answers from the game glossary, not the bazaar one', async () => {
+    const { setChannelGame } = await import('./ai-cache')
+    const { __setPoe2Cards } = await import('./poe2')
+    __setPoe2Cards(kwCards)
+    setChannelGame('poe2chan-kw1', 'Path of Exile 2')
+    for (const [q, said] of [['!b freeze', 'unable to move or act'], ['!b what is freeze', 'unable to move or act'], ['!b ignite', 'Fire damage over time']]) {
+      const r = await handleCommand(q, { user: 'u', channel: 'poe2chan-kw1' })
+      expect(r, q).toContain('(poe2): ')
+      expect(r, q).toContain(said)
+      expect(r, q).not.toContain('in the bazaar')
+    }
+  })
+
+  it('naming poe2 is enough from any channel', async () => {
+    const { __setPoe2Cards } = await import('./poe2')
+    __setPoe2Cards(kwCards)
+    const r = await handleCommand('!b freeze poe2', { user: 'u', channel: 'plainchan-kw2' })
+    expect(r).toContain('Freeze (poe2): ')
+  })
+
+  it('a bazaar stream keeps the bazaar glossary — poe2 keywords never claim it', async () => {
+    const { setChannelGame } = await import('./ai-cache')
+    const { __setPoe2Cards } = await import('./poe2')
+    __setPoe2Cards(kwCards)
+    setChannelGame('bazchan-kw3', 'The Bazaar')
+    const r = await handleCommand('!b freeze', { user: 'u', channel: 'bazchan-kw3' })
+    expect(r ?? '').not.toContain('(poe2)')
+    expect(r ?? '').toContain('cooldown')
+    const plain = await handleCommand('!b freeze', { user: 'u', channel: 'plainchan-kw3' })
+    expect(plain ?? '').not.toContain('(poe2)')
+  })
+
+  it('"bazaar" in the ask hands a poe2 stream back to the bazaar glossary', async () => {
+    const { setChannelGame } = await import('./ai-cache')
+    const { __setPoe2Cards } = await import('./poe2')
+    __setPoe2Cards(kwCards)
+    setChannelGame('poe2chan-kw4', 'Path of Exile 2')
+    const r = await handleCommand('!b what is freeze in the bazaar', { user: 'u', channel: 'poe2chan-kw4' })
+    expect(r ?? '').not.toContain('(poe2)')
+  })
+
+  it('"!trivia poe2" starts a poe2 round, any spelling of the game', async () => {
+    const { __setPoe2Cards } = await import('./poe2')
+    __setPoe2Cards(Array.from({ length: 30 }, (_, i) => ({
+      n: `Ravenous Relic ${i}`, k: 'unique' as const, b: 'Belt (Heavy Belt)',
+      l: `Number ${i} of a long line of strange tales told only at the edge of the world.`,
+    })))
+    for (const arg of ['poe2', 'poe 2', 'path of exile 2', 'path of exile ii']) {
+      mockStartTrivia.mockClear()
+      await handleCommand(`!trivia ${arg}`, { user: 'u', channel: 'triviapoe2', isMod: true })
+      expect(mockStartTrivia.mock.calls[0]?.[1], arg).toBe('poe2')
+    }
+  })
+
   it('a shared keyword is never answered with the bazaar rule as if it were poe2\'s', async () => {
     const named = await handleCommand('!b what does burn do in poe2', { user: 'u', channel: 'plainchan-poe2c' })
     expect(named ?? '').not.toContain('Burn:')

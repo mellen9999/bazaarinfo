@@ -209,7 +209,9 @@ const {
   cancelUndeliveredRound,
   scheduleQueueDrain,
   setRoundEndHook,
+  setLiveGameResolver,
 } = await import('./trivia')
+const { __setPoe2Cards } = await import('./poe2')
 const tcd = await import('./trivia-cd')
 
 const { suppress: suppressFeature, resetForTest: resetSuppressState } = await import('./suppress')
@@ -1827,5 +1829,98 @@ describe('isTypoOf — from real rounds', () => {
 
   it('keeps the one-edit grace it always had', () => {
     expect(isTypoOf('vanesa', ['vanessa'])).toBe(true)
+  })
+})
+
+// a bare !trivia follows the game on screen: kripp streams Path of Exile 2, so most
+// uncategorized rounds quiz PoE2 (same mix as Battlegrounds/Guildrun) — never the reverse.
+describe('poe2 stream-aware trivia routing', () => {
+  const POE2_TYPES = [36, 37, 38, 39, 40, 41]
+  const uniques = Array.from({ length: 30 }, (_, i) => ({
+    n: `Ravenous Relic ${String.fromCharCode(65 + (i % 26))}${i}`, k: 'unique' as const,
+    b: `Belt (${['Heavy Belt', 'Rope Belt', 'Chain Belt'][i % 3]})`,
+    l: `Number ${i} of a long line of strange tales told only at the edge of the world.`,
+  }))
+  // all six families need real data, or a failed generator re-rolls into a bazaar one and the
+  // mix drifts below 0.8 — production has every kind loaded
+  const full = [
+    ...uniques,
+    ...Array.from({ length: 12 }, (_, i) => ({ n: `Zephyr ${'ABCDEFGHIJKL'[i]}`, k: 'gem' as const, x: `Summon a spectral hound number ${i} that chases foes across the arena.` })),
+    ...Array.from({ length: 12 }, (_, i) => ({ n: `Oath ${'ABCDEFGHIJKL'[i]}`, k: 'keystone' as const, x: `Hits deal ${i + 10}% more damage while you stand perfectly still in battle` })),
+    ...Array.from({ length: 12 }, (_, i) => ({ n: `Sigil ${'ABCDEFGHIJKL'[i]}`, k: 'currency' as const, x: `Rerolls the number ${i} property of one item at random` })),
+    { n: 'Stormweaver', k: 'ascendancy' as const, b: 'Sorceress' },
+    { n: 'Deadeye', k: 'ascendancy' as const, b: 'Ranger' },
+  ]
+  const roundType = (channel: string, category?: 'poe2' | 'items'): number => {
+    const out = startTrivia(channel, category, true)
+    expect(out, out).toStartWith('Trivia!')
+    return getActiveGameForTest(channel)!.questionType
+  }
+  const sample = (n: number, game: string | null, category?: 'poe2' | 'items'): number[] => {
+    setLiveGameResolver(() => game)
+    const types: number[] = []
+    for (let i = 0; i < n; i++) {
+      const ch = `#poe2route-${game}-${category}-${i}`
+      types.push(roundType(ch, category))
+      resetForTest()
+    }
+    return types
+  }
+
+  beforeEach(() => {
+    resetForTest()
+    __setPoe2Cards(full)
+  })
+  afterEach(() => {
+    setLiveGameResolver(() => null)
+    __setPoe2Cards([])
+    resetForTest()
+  })
+
+  it('live Path of Exile 2 → mostly poe2 questions (the 0.8 mix), never a coin flip the other way', () => {
+    const types = sample(200, 'Path of Exile 2')
+    const poe2 = types.filter((t) => POE2_TYPES.includes(t)).length
+    expect(poe2).toBeGreaterThan(200 * 0.65)
+    expect(poe2).toBeLessThan(200) // still the bazaar's bot: the home game keeps a slice
+  })
+
+  it('a Bazaar stream never gets a poe2 question, even with the cards loaded', () => {
+    expect(sample(120, 'The Bazaar').filter((t) => POE2_TYPES.includes(t))).toEqual([])
+    expect(sample(60, null).filter((t) => POE2_TYPES.includes(t))).toEqual([])
+  })
+
+  it('plain "Path of Exile" (PoE1) is not poe2 — no poe2 rounds', () => {
+    expect(sample(100, 'Path of Exile').filter((t) => POE2_TYPES.includes(t))).toEqual([])
+  })
+
+  it('explicit category poe2 → always poe2, on any stream', () => {
+    expect(sample(60, 'The Bazaar', 'poe2').every((t) => POE2_TYPES.includes(t))).toBe(true)
+  })
+
+  it('an explicit non-poe2 category is honored even while poe2 is live', () => {
+    expect(sample(60, 'Path of Exile 2', 'items').filter((t) => POE2_TYPES.includes(t))).toEqual([])
+  })
+
+  it('no poe2 cards loaded → live poe2 falls back to bazaar rounds instead of dead-ending', () => {
+    __setPoe2Cards([])
+    const types = sample(40, 'Path of Exile 2')
+    expect(types).toHaveLength(40)
+    expect(types.filter((t) => POE2_TYPES.includes(t))).toEqual([])
+    // ...and an explicit ask with no cards falls back too
+    expect(sample(20, 'The Bazaar', 'poe2').filter((t) => POE2_TYPES.includes(t))).toEqual([])
+  })
+
+  it('a poe2 round carries a non-empty accept list, already normalized the way guesses are', () => {
+    setLiveGameResolver(() => null)
+    let won = 0
+    for (let i = 0; i < 12; i++) {
+      const ch = `#poe2win-${i}`
+      startTrivia(ch, 'poe2', true)
+      const game = getActiveGameForTest(ch)!
+      expect(game.acceptedAnswers.every((a) => a === norm(a))).toBe(true)
+      if (game.acceptedAnswers.length) won++
+      resetForTest()
+    }
+    expect(won).toBe(12)
   })
 })

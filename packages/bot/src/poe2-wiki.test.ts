@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { cleanWikiText, extractUniques, extractGems, extractPassives, extractCurrency } from './poe2-wiki'
+import { cleanWikiText, extractUniques, extractGems, extractPassives, extractCurrency, cleanKeywordText, extractKeywords, parseRepoeVersion } from './poe2-wiki'
 
 // the wiki's text is untrusted input to an LLM prompt: markup, entity-escaped html tables,
 // newlines. none of it may reach the model as anything but one line of plain words.
@@ -159,5 +159,75 @@ describe('extractCurrency', () => {
     ])
     expect(cards.map((c) => c.n)).toEqual(['Divine Orb', 'Essence of Ice'])
     expect(cards[1].x).toBe('Upgrades a Magic item; One Handed: Adds Cold Damage')
+  })
+})
+
+describe('cleanKeywordText', () => {
+  it('unwraps the game markup: [Ailments|Ailment] → Ailment, [Cold] → Cold, \\r\\n → space', () => {
+    expect(cleanKeywordText('Chill is an [Ailments|Ailment] that [Slow|Slows] the target.\r\n\r\n[Cold] damage from [Hit|Hits] can Chill.'))
+      .toBe('Chill is an Ailment that Slows the target. Cold damage from Hits can Chill.')
+  })
+
+  it('keeps whole sentences up to the cap instead of cutting mid-sentence', () => {
+    const out = cleanKeywordText('First sentence here. Second sentence is here too. ' + 'Third sentence goes on and on. '.repeat(20), 70)
+    expect(out).toBe('First sentence here. Second sentence is here too.')
+  })
+
+  it('one over-long sentence is cut on a word boundary with an ellipsis', () => {
+    const out = cleanKeywordText('word '.repeat(200).trim() + '.', 60)
+    expect(out.length).toBeLessThanOrEqual(61)
+    expect(out.endsWith('…')).toBe(true)
+  })
+
+  it('refuses raw game item markup (rune item text is not a mechanic definition)', () => {
+    expect(cleanKeywordText('<<ExpedRuneAdaptive>><rgb(219,217,206)>{Adaptive Rune}')).toBe('')
+  })
+
+  it('non-strings and empties are nothing', () => {
+    expect(cleanKeywordText(undefined)).toBe('')
+    expect(cleanKeywordText('')).toBe('')
+  })
+})
+
+describe('extractKeywords', () => {
+  const DATA = {
+    Ignite: { term: 'Ignite', definition: 'Ignite is an [Ailments|Ailment] that deals [Fire] damage over time.' },
+    Empty: { term: '', definition: '' },
+    NoText: { term: 'Shell', definition: '' },
+    NoTerm: { term: '', definition: 'orphan text' },
+    ArcaneA: { term: 'Arcane Surge', definition: 'the buff' },
+    ArcaneB: { term: 'Arcane Surge', definition: 'the gem, a different thing' },
+    Twice: { term: 'Stun', definition: 'same text' },
+    Twice2: { term: 'Stun', definition: 'same text' },
+    Rune: { term: 'Adaptive Rune', definition: '<<ExpedRuneAdaptive>><rgb(1,2,3)>{Adaptive Rune}' },
+  }
+
+  it('keeps real entries, skips empty ones', () => {
+    const cards = extractKeywords(DATA)
+    expect(cards.find((c) => c.n === 'Ignite')).toEqual({ n: 'Ignite', k: 'keyword', x: 'Ignite is an Ailment that deals Fire damage over time.' })
+    expect(cards.some((c) => c.n === 'Shell')).toBe(false)
+    expect(cards.some((c) => c.n === 'Adaptive Rune')).toBe(false)
+  })
+
+  it('a term two entries disagree on is dropped; identical repeats collapse to one', () => {
+    const cards = extractKeywords(DATA)
+    expect(cards.some((c) => c.n === 'Arcane Surge')).toBe(false)
+    expect(cards.filter((c) => c.n === 'Stun')).toHaveLength(1)
+  })
+
+  it('garbage in → nothing, never a throw', () => {
+    expect(extractKeywords(null)).toEqual([])
+    expect(extractKeywords('nope')).toEqual([])
+    expect(extractKeywords({ a: null, b: 5, c: { term: 7, definition: 8 } })).toEqual([])
+  })
+})
+
+describe('parseRepoeVersion', () => {
+  it('reads the version off the index page title', () => {
+    expect(parseRepoeVersion('<html><head><title>RePoE - PoE2 version 0.5.5.10</title></head>')).toBe('0.5.5.10')
+  })
+  it('a page without it labels nothing rather than guessing', () => {
+    expect(parseRepoeVersion('<title>something else</title>')).toBe('')
+    expect(parseRepoeVersion(undefined)).toBe('')
   })
 })

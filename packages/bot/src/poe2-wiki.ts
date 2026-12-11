@@ -17,7 +17,7 @@ const PAGE = 500 // cargo's max rows per query
 const MAX_PAGES = 20 // a runaway pagination loop must end
 const GAP_MS = 350 // sequential + a small pause: this is someone else's wiki
 
-export type Poe2Kind = 'unique' | 'gem' | 'support' | 'meta' | 'ascendancy' | 'class' | 'keystone' | 'notable' | 'currency'
+export type Poe2Kind = 'unique' | 'gem' | 'support' | 'meta' | 'ascendancy' | 'class' | 'keystone' | 'notable' | 'currency' | 'keyword'
 
 /** trimmed record. short keys — the cache is written to disk on every refresh. */
 export interface Poe2Card {
@@ -28,6 +28,7 @@ export interface Poe2Card {
   r?: string // unique: required level
   t?: string // gem: tags
   l?: string // unique: flavour text (wit fodder, short)
+  // keyword: n = the term ("Ignite"), x = its in-game definition
 }
 
 const BODY_CAP = 330
@@ -205,6 +206,62 @@ export function extractCurrency(rows: Row[]): Poe2Card[] {
   return [...best.values()]
 }
 
+// --- keyword glossary (pure) ---
+
+const KW_CAP = 300
+
+/**
+ * the game's own keyword text → one plain line. markup is `[Ailments|Ailment]` (label after
+ * the bar), `[Cold]` (the word itself), `\r\n` paragraph breaks. whole sentences are kept
+ * up to the cap — a definition cut mid-sentence reads as broken in chat; a single sentence
+ * longer than the cap is cut on a word boundary. '' when nothing readable is left, or when
+ * raw game markup survives (rune items ship `<<Id>><rgb(..)>{text}`): those are item text,
+ * not a mechanic definition.
+ */
+export function cleanKeywordText(raw: unknown, cap = KW_CAP): string {
+  if (typeof raw !== 'string') return ''
+  const s = raw.replace(/\[(?:[^\[\]|]*\|)?([^\[\]]*)\]/g, '$1')
+  if (/[<>{}\[\]]/.test(s)) return ''
+  const flat = cleanWikiText(s, 100_000, ' ')
+  if (flat.length <= cap) return flat
+  let out = ''
+  for (const sentence of flat.split(/(?<=[.!?])\s+(?=[A-Z0-9])/)) {
+    const next = out ? `${out} ${sentence}` : sentence
+    if (next.length > cap) break
+    out = next
+  }
+  return out || cleanWikiText(flat, cap, ' ')
+}
+
+/**
+ * RePoE keywords.min.json (`{ key: { term, definition } }`) → keyword cards. empty entries
+ * are skipped (261 of the 1030 have no text). a term two entries share with different text
+ * ("Arcane Surge" the buff vs the gem) is dropped entirely: an ambiguous definition printed
+ * confidently is worse than none.
+ */
+export function extractKeywords(data: unknown): Poe2Card[] {
+  if (!data || typeof data !== 'object') return []
+  const byTerm = new Map<string, Poe2Card | null>()
+  for (const v of Object.values(data as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue
+    const e = v as { term?: unknown; definition?: unknown }
+    const n = cleanWikiText(e.term, 60, ' ')
+    const x = cleanKeywordText(e.definition)
+    if (!n || !x) continue
+    const key = n.toLowerCase()
+    const prev = byTerm.get(key)
+    if (prev === undefined) byTerm.set(key, { n, k: 'keyword', x })
+    else if (prev && prev.x !== x) byTerm.set(key, null)
+  }
+  return [...byTerm.values()].filter((c): c is Poe2Card => !!c)
+}
+
+/** "RePoE - PoE2 version 0.5.5.10" out of the index page's <title>; '' when it is not there. */
+export function parseRepoeVersion(html: unknown): string {
+  if (typeof html !== 'string') return ''
+  return /<title>[^<]*?PoE2 version ([0-9][0-9.]{0,20})\s*<\/title>/i.exec(html)?.[1] ?? ''
+}
+
 // --- fetch pipeline ---
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
@@ -290,6 +347,29 @@ const PARTS: Part[] = [
     })),
   },
 ]
+
+const REPOE = 'https://repoe-fork.github.io/poe2/'
+
+/**
+ * the keyword glossary, fetched independently of the wiki: the caller keeps its previous
+ * keyword cards when this throws. the version label is a cheap extra read of the index
+ * page and never fails the pull. NB: RePoE tracks the game's data files and can lag the
+ * live patch (it said 0.5.5.10 on 1.0.0 launch day), hence the label.
+ */
+export async function fetchPoe2Keywords(): Promise<{ version: string; cards: Poe2Card[] }> {
+  const res = await fetch(`${REPOE}keywords.min.json`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+  if (!res.ok) throw new Error(`keywords HTTP ${res.status}`)
+  const cards = extractKeywords(await res.json())
+  if (cards.length === 0) throw new Error('keywords: zero usable entries')
+  let version = ''
+  try {
+    const idx = await fetch(REPOE, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+    if (idx.ok) version = parseRepoeVersion((await idx.text()).slice(0, 4000))
+  } catch (e) {
+    log(`poe2: repoe version lookup failed: ${e}`)
+  }
+  return { version, cards }
+}
 
 /**
  * Pull every part, sequentially. A part that fails keeps the previous cache's cards of

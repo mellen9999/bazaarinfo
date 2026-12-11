@@ -3,7 +3,7 @@ import { resolve } from 'path'
 import { log } from './log'
 import { STOP_WORDS, ENTITY_SKIP, COMMON_WORDS } from './ai-query'
 import { writeAtomic } from './fs-util'
-import { fetchPoe2Wiki, type Poe2Card, type Poe2Kind } from './poe2-wiki'
+import { fetchPoe2Wiki, fetchPoe2Keywords, type Poe2Card, type Poe2Kind } from './poe2-wiki'
 import { getPoe2PricesLine, isPoe2EconIntent } from './poe2-prices'
 
 // Path of Exile 2 grounding — 1.0 launched 2026-12-11 and kripp (a famous PoE streamer)
@@ -29,14 +29,18 @@ const CONTEXT_CAP = 1500
 export type { Poe2Card, Poe2Kind }
 
 interface Poe2Cache {
-  fetchedAt: number
-  version: string
+  fetchedAt: number // wiki pull
+  version: string // wiki patch
   cards: Poe2Card[]
+  kwFetchedAt?: number // keyword glossary pull — its own clock, it fails and recovers on its own
+  kwVersion?: string // RePoE's data version (can lag the wiki's patch)
 }
 
 let cache: Poe2Cache | null = null
 let refreshing: Promise<void> | null = null
+let kwRefreshing: Promise<void> | null = null
 let nextAttempt = 0
+let kwNextAttempt = 0
 
 // --- routing ---
 
@@ -72,7 +76,13 @@ function loadDisk(): void {
   try {
     const parsed = JSON.parse(readFileSync(CACHE_PATH, 'utf8'))
     if (parsed && Array.isArray(parsed.cards) && typeof parsed.fetchedAt === 'number') {
-      cache = { fetchedAt: parsed.fetchedAt, version: typeof parsed.version === 'string' ? parsed.version : '', cards: parsed.cards }
+      cache = {
+        fetchedAt: parsed.fetchedAt,
+        version: typeof parsed.version === 'string' ? parsed.version : '',
+        cards: parsed.cards,
+        kwFetchedAt: typeof parsed.kwFetchedAt === 'number' ? parsed.kwFetchedAt : undefined,
+        kwVersion: typeof parsed.kwVersion === 'string' ? parsed.kwVersion : undefined,
+      }
       buildIndex()
     }
   } catch {
@@ -80,6 +90,16 @@ function loadDisk(): void {
   }
 }
 
+const persist = (): Promise<void> =>
+  writeAtomic(CACHE_PATH, JSON.stringify(cache)).catch(() => {
+    // memory cache still works; disk is only a warm-start optimisation
+  })
+
+const isKw = (c: Poe2Card): boolean => c.k === 'keyword'
+
+// wiki cards and keyword cards are refreshed by two independent pulls that share one cache:
+// each replaces only ITS cards, so one source failing (or finishing second) never costs the
+// other its data. fetchedAt is 0 until the wiki has landed, which keeps it stale/due.
 async function refresh(): Promise<void> {
   try {
     const { version, cards } = await fetchPoe2Wiki(cache?.cards ?? [])
@@ -87,12 +107,11 @@ async function refresh(): Promise<void> {
       log('poe2: wiki produced no cards, keeping previous cache')
       return
     }
-    cache = { fetchedAt: Date.now(), version, cards }
+    const kept = (cache?.cards ?? []).filter(isKw)
+    cache = { ...cache, fetchedAt: Date.now(), version, cards: [...cards, ...kept] }
     buildIndex()
     nextAttempt = Date.now() + TTL_MS
-    await writeAtomic(CACHE_PATH, JSON.stringify(cache)).catch(() => {
-      // memory cache still works; disk is only a warm-start optimisation
-    })
+    await persist()
     const by = new Map<string, number>()
     for (const c of cards) by.set(c.k, (by.get(c.k) ?? 0) + 1)
     log(`poe2: ${cards.length} cards, patch ${version || '?'} (${[...by].map(([k, n]) => `${n} ${k}`).join(', ')})`)
@@ -101,18 +120,41 @@ async function refresh(): Promise<void> {
   }
 }
 
+async function refreshKeywords(): Promise<void> {
+  try {
+    const { version, cards } = await fetchPoe2Keywords()
+    const rest = (cache?.cards ?? []).filter((c) => !isKw(c))
+    cache = { fetchedAt: 0, version: '', ...cache, cards: [...rest, ...cards], kwFetchedAt: Date.now(), kwVersion: version }
+    buildIndex()
+    kwNextAttempt = Date.now() + TTL_MS
+    await persist()
+    log(`poe2: ${cards.length} keywords, repoe ${version || '?'}`)
+  } catch (e) {
+    const have = (cache?.cards ?? []).filter(isKw).length
+    log(`poe2: keyword refresh failed, keeping ${have} cached keywords: ${e}`)
+  }
+}
+
 /** non-blocking, same contract as refreshGuildrunIfNeeded — this turn answers from what we have. */
 export function refreshPoe2IfNeeded(): void {
   loadDisk()
   const now = Date.now()
-  const stale = !cache || now - cache.fetchedAt >= TTL_MS
-  if (!stale || refreshing || now < nextAttempt) return
-  nextAttempt = now + RETRY_MS // success stretches this to a full TTL
-  refreshing = refresh()
-    .catch(() => {})
-    .finally(() => {
-      refreshing = null
-    })
+  if (!refreshing && now >= nextAttempt && (!cache || now - cache.fetchedAt >= TTL_MS)) {
+    nextAttempt = now + RETRY_MS // success stretches this to a full TTL
+    refreshing = refresh()
+      .catch(() => {})
+      .finally(() => {
+        refreshing = null
+      })
+  }
+  if (!kwRefreshing && now >= kwNextAttempt && (!cache?.kwFetchedAt || now - cache.kwFetchedAt >= TTL_MS)) {
+    kwNextAttempt = now + RETRY_MS
+    kwRefreshing = refreshKeywords()
+      .catch(() => {})
+      .finally(() => {
+        kwRefreshing = null
+      })
+  }
 }
 
 // --- name matching ---
@@ -165,8 +207,10 @@ function ensureIndex(): void {
 
 // a more specific kind first: an ascendancy or class answers "stormweaver"/"witch" before
 // a gem or notable that happens to share the word; then longer names
+// a keyword outranks the gems that share its word: "freeze"/"shock" are support gems too,
+// but a bare "!b freeze" asks what the mechanic is
 const KIND_RANK: Record<Poe2Kind, number> = {
-  ascendancy: 0, class: 1, unique: 2, keystone: 3, gem: 4, meta: 5, support: 6, notable: 7, currency: 8,
+  ascendancy: 0, class: 1, unique: 2, keystone: 3, keyword: 4, gem: 5, meta: 6, support: 7, notable: 8, currency: 9,
 }
 function rank(a: Poe2Card, b: Poe2Card): number {
   return KIND_RANK[a.k] - KIND_RANK[b.k] || b.n.length - a.n.length
@@ -187,6 +231,7 @@ export function findPoe2Cards(query: string, intent: boolean): Poe2Card[] {
   const hits = new Map<string, Poe2Card>()
   const take = (cards: Poe2Card[] | undefined) => {
     for (const c of cards ?? []) {
+      if (c.k === 'keyword') continue // matched by keywordHits: far stricter, its names are plain english
       if (!intent && AMBIENT_NAMES.has(norm(c.n))) continue
       hits.set(`${c.k}|${c.n}`, c)
     }
@@ -199,10 +244,59 @@ export function findPoe2Cards(query: string, intent: boolean): Poe2Card[] {
     if (t.length >= 6) take(bySquash.get(t))
   }
   const all = [...hits.values()]
-  return all
+  const found = all
     .filter((c) => !all.some((o) => o !== c && o.n.length > c.n.length && norm(o.n).includes(norm(c.n))))
     .sort(rank)
-    .slice(0, MAX_MATCHES)
+  // keywords ride behind the entity cards and only take a slot an entity left free
+  return [...found, ...(intent ? keywordHits(n) : [])].slice(0, MAX_MATCHES)
+}
+
+// "what is ignite", "how does freeze work", "ignite?" — a question that is ONLY a term
+const DEFINE_WRAP = /^(?:(?:what|whats|what s)(?: is| are| does)?|how (?:do|does|did)|explain|define|tell me about|the)\s+|\s+(?:do|does|work|works|mean|means|do exactly|work exactly)$/g
+
+function unwrapDefinition(n: string): string {
+  let prev = ''
+  let cur = n
+  while (cur !== prev) {
+    prev = cur
+    cur = cur.replace(DEFINE_WRAP, '').trim()
+  }
+  return cur.replace(/^(?:a|an|the) /, '')
+}
+
+// single-word terms safe to ground a LONGER question on. the glossary is full of ordinary
+// english ("attacks", "allies", "armour", "accuracy", "difficulty") that sits in half of what
+// anyone types, and a definition for each would flood the prompt with noise; the real
+// mechanics chat asks about are a short, stable list. a term missing here still answers the
+// exact ask ("!b armour", "what is armour") — it just does not ride along on other questions.
+const CORE_TERMS = new Set([
+  'ignite', 'freeze', 'frozen', 'shock', 'chill', 'stun', 'bleeding', 'poison', 'combo', 'spirit', 'flammability', 'daze', 'hinder', 'evasion',
+])
+
+/**
+ * keyword cards for an ask that already has intent. the term itself ("what is ignite") is
+ * the confident case. inside a longer question ("how does ignite scale") only a multi-word
+ * term or a CORE_TERMS mechanic counts, and at most one.
+ */
+function keywordHits(n: string): Poe2Card[] {
+  const exact = byName.get(unwrapDefinition(n))?.find((c) => c.k === 'keyword')
+  if (exact) return [exact]
+  const padded = ` ${n} `
+  let best: Poe2Card | undefined
+  for (const [name, cards] of byName) {
+    const kw = cards.find((c) => c.k === 'keyword')
+    if (!kw || !(name.includes(' ') || CORE_TERMS.has(name)) || !padded.includes(` ${name} `)) continue
+    if (!best || name.length > norm(best.n).length) best = kw
+  }
+  return best ? [best] : []
+}
+
+/** a bare keyword ask ("!b ignite", "what is freeze", "how does stun work"), '' → no match. */
+export function poe2KeywordCard(query: string): Poe2Card | undefined {
+  loadDisk()
+  ensureIndex()
+  const term = unwrapDefinition(norm(stripPoe2Name(query)))
+  return term ? byName.get(term)?.find((c) => c.k === 'keyword') : undefined
 }
 
 /**
@@ -226,10 +320,11 @@ export function stripPoe2Name(q: string): string {
 
 const KIND_LABEL: Record<Poe2Kind, string> = {
   unique: 'unique', gem: 'skill gem', support: 'support gem', meta: 'meta gem', ascendancy: 'ascendancy',
-  class: 'class', keystone: 'keystone', notable: 'ascendancy notable', currency: 'currency item',
+  class: 'class', keystone: 'keystone', notable: 'ascendancy notable', currency: 'currency item', keyword: 'keyword',
 }
 
 export function describePoe2Card(c: Poe2Card): string {
+  if (c.k === 'keyword') return `${c.n} (poe2): ${c.x ?? ''}`
   const bits: string[] = []
   if (c.k === 'unique' && c.b) bits.push(c.b)
   if (c.k === 'unique' && c.r && c.r !== '0') bits.push(`req lvl ${c.r}`)
@@ -264,15 +359,31 @@ export function poe2Context(query: string): Poe2Ctx {
   let text = ''
   const cards = findPoe2Cards(query, isPoe2Intent(query))
   if (cards.length) {
-    const head = `PoE2 data (poe2wiki${cache?.version ? `, patch ${cache.version}` : ''}; relay it, never invent stats or effects; the wiki lags new 1.0 content, so absent is not nonexistent; (a-b) = roll range):`
+    const glossary = cards.some((c) => c.k === 'keyword')
+      ? `; keyword = the game's glossary (RePoE${cache?.kwVersion ? ` ${cache.kwVersion}` : ''}, can lag the patch)`
+      : ''
+    const head = `PoE2 data (poe2wiki${cache?.version ? `, patch ${cache.version}` : ''}${glossary}; relay it, never invent stats or effects; the wiki lags new 1.0 content, so absent is not nonexistent; (a-b) = roll range):`
     text = `${head}\n${cards.map(describePoe2Card).join('\n')}`.slice(0, CONTEXT_CAP)
   }
   return { text, prices, grounded: !!(text || prices) }
 }
 
+/** every loaded card, for the trivia generators (read-only: never mutate the array). */
+export function poe2Cards(kind?: Poe2Kind): readonly Poe2Card[] {
+  loadDisk()
+  const all = cache?.cards ?? []
+  return kind ? all.filter((c) => c.k === kind) : all
+}
+
+/** enough real data loaded to build a quiz from — a handful of cards is not a question pool. */
+export function poe2Available(): boolean {
+  return poe2Cards('unique').length >= 20 || poe2Cards('gem').length + poe2Cards('support').length >= 20
+}
+
 /** test seam — load a card set without touching the network or disk */
-export function __setPoe2Cards(cards: Poe2Card[], version = '1.0.0'): void {
-  cache = { fetchedAt: Date.now(), version, cards }
+export function __setPoe2Cards(cards: Poe2Card[], version = '1.0.0', kwVersion = ''): void {
+  cache = { fetchedAt: Date.now(), version, cards, kwFetchedAt: Date.now(), kwVersion }
   nextAttempt = Date.now() + TTL_MS
+  kwNextAttempt = Date.now() + TTL_MS
   buildIndex()
 }

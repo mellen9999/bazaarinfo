@@ -21,11 +21,12 @@ import { withSuffix } from './commands-reply'
 import { bannedTriviaTopic, triviaBanStateLine, onSuppressClearQueue } from './commands-mod'
 
 // 'bg' / 'battlegrounds' / 'hearthstone' all mean the same round — chat types all three
-const TRIVIA_CATEGORIES = new Set(['items', 'heroes', 'monsters', 'kripp', 'bg', 'bgs', 'battlegrounds', 'hearthstone', 'hs', 'guildrun', 'gr'])
+const TRIVIA_CATEGORIES = new Set(['items', 'heroes', 'monsters', 'kripp', 'bg', 'bgs', 'battlegrounds', 'hearthstone', 'hs', 'guildrun', 'gr', 'poe2', 'poe 2', 'poe ii', 'path of exile 2', 'path of exile ii'])
 // the home game by name is an ordinary round off real card data, never a custom AI topic
 const BAZAAR_TOPIC_RE = /^(?:the\s+)?bazaar(?:\s+(?:game|trivia|stuff))?$/i
 const TRIVIA_CATEGORY_ALIASES: Record<string, string> = {
   bgs: 'bg', battlegrounds: 'bg', hearthstone: 'bg', hs: 'bg', gr: 'guildrun',
+  'poe 2': 'poe2', 'poe ii': 'poe2', 'path of exile 2': 'poe2', 'path of exile ii': 'poe2',
 }
 
 // custom-topic generation is async + costs an API call — guard against concurrent
@@ -636,7 +637,7 @@ async function routeTrivia(ctx: CommandContext, arg: string, lower: string, suff
     return withSuffix(startTrivia(ctx.channel!, cats[Math.floor(Math.random() * cats.length)], bypass), suffix)
   }
   if (TRIVIA_CATEGORIES.has(lower)) {
-    const cat = (TRIVIA_CATEGORY_ALIASES[lower] ?? lower) as 'items' | 'heroes' | 'monsters' | 'kripp' | 'bg' | 'guildrun'
+    const cat = (TRIVIA_CATEGORY_ALIASES[lower] ?? lower) as 'items' | 'heroes' | 'monsters' | 'kripp' | 'bg' | 'guildrun' | 'poe2'
     return withSuffix(startTrivia(ctx.channel!, cat, bypass), suffix)
   }
   return await handleCustomTrivia(ctx, arg, suffix, cdActive)
