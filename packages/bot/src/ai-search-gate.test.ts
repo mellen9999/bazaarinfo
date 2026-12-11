@@ -322,3 +322,12 @@ describe('searchTools', () => {
     expect(gate.searchTools('deadlock')).toBe(gate.WEB_SEARCH_TOOL)
   })
 })
+
+describe('SEARCH_TALK — search plumbing', () => {
+  it('catches the model narrating its tool limits', () => {
+    for (const t of ['The search tool call limit got hit on the retry', 'my search came back empty', 'ran out of searches', "I don't have fresh results"]) expect(gate.SEARCH_TALK.test(t)).toBe(true)
+  })
+  it('keeps "looked it up" and ordinary search words', () => {
+    for (const t of ['looked it up: spark got nerfed in 1.0', 'use the search bar on bazaardb', 'my search found the 1.0 notes']) expect(gate.SEARCH_TALK.test(t)).toBe(false)
+  })
+})

@@ -29,8 +29,10 @@ export const WEB_SEARCH_TOOL = [{ type: 'web_search_20260209', name: 'web_search
 // game's own sites, its wiki and db, the market, and the guide sites chat actually cites.
 // every entry must be crawlable by the search tool: one blocked domain 400s the WHOLE request
 // (reddit.com does — verified 2026-12-11 with scripts/search-eval.ts; rerun it after edits).
+// pathofexile.com is left out on purpose: it hosts PoE1 too, and a "3.30.0f hotfix" (PoE1)
+// came back as poe2's. GGG posts poe2 notes on pathofexile2.com since 1.0.
 export const SEARCH_DOMAINS: Readonly<Record<string, readonly string[]>> = {
-  poe2: ['pathofexile.com', 'pathofexile2.com', 'poe2wiki.net', 'poe2db.tw', 'poe.ninja', 'maxroll.gg', 'mobalytics.gg'],
+  poe2: ['pathofexile2.com', 'poe2wiki.net', 'poe2db.tw', 'poe.ninja', 'maxroll.gg', 'mobalytics.gg'],
 }
 
 /** The search tool for an ask — scoped to the owning game's sources when it has a list. */
@@ -68,10 +70,11 @@ export function searchHint(query: string, liveOther = false): string {
   return OTHER_GAME_RE.test(query) || liveOther ? `${SEARCH_HINT} ${OTHER_GAME_SEARCH_HINT}` : SEARCH_HINT
 }
 
-// the model talking about its own search decision ("no need to search", "doesn't need a
+// the model talking about its own search decision or plumbing ("no need to search", "the search
+// tool call limit got hit" — live in search-eval 2026-12-11), "doesn't need a
 // search", "a second search", "web search fixes"). only checked when the tool was offered
 // on that ask, so "use the search bar on bazaardb" in an ordinary answer is never touched.
-export const SEARCH_TALK = /\b(?:no|not|didn'?t|did not|doesn'?t|does not|don'?t|do not|without)\s+(?:(?:need(?:s|ed)?|require[sd]?)\s+(?:to\s+|a\s+|any\s+|another\s+)?)?(?:(?:force|run|do)\s+(?:a\s+)?)?(?:second\s+|web\s+)?search(?:es|ing)?\b|\bsearch(?:es)?\s+(?:needed|required|necessary|fixes|won'?t)\b|\b(?:second|another|extra)\s+search\b|\bweb\s+search\b/i
+export const SEARCH_TALK = /\b(?:no|not|didn'?t|did not|doesn'?t|does not|don'?t|do not|without)\s+(?:(?:need(?:s|ed)?|require[sd]?)\s+(?:to\s+|a\s+|any\s+|another\s+)?)?(?:(?:force|run|do)\s+(?:a\s+)?)?(?:second\s+|web\s+)?search(?:es|ing)?\b|\bsearch(?:es)?\s+(?:needed|required|necessary|fixes|won'?t)\b|\b(?:second|another|extra)\s+search\b|\bweb\s+search\b|\bsearch\s+(?:tool|limit|calls?|quota|cap)\b|\btool\s+calls?\b|\bran out of searches\b|\b(?:my|the)\s+search(?:es)?\s+(?:came back|turned up nothing|returned nothing|didn'?t|did not|failed|hit)\b|\bfresh results\b/i
 
 // last-attempt fallback: drop the clause that talks about searching and keep the answer.
 // returns '' when nothing worth sending is left (the caller treats that as a miss).
