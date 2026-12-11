@@ -12,7 +12,7 @@ import { initDb } from '../packages/bot/src/db'
 import { SMART_MODEL, thinkingOff } from '../packages/bot/src/models'
 import { loadStore } from '../packages/bot/src/store'
 import { buildSystemPrompt, buildUserMessage } from '../packages/bot/src/ai-context'
-import { searchEligible, finalText, searchHint, WEB_SEARCH_TOOL, SEARCH_MAX_TOKENS, SEARCH_TIMEOUT } from '../packages/bot/src/ai-search-gate'
+import { searchEligible, finalText, searchHint, searchTools, SEARCH_DOMAINS, SEARCH_MAX_TOKENS, SEARCH_TIMEOUT } from '../packages/bot/src/ai-search-gate'
 
 initDb('/tmp/bzi-search-eval.db')
 await loadStore()
@@ -38,6 +38,10 @@ const CASES: [string, 'yes' | 'no' | 'maybe'][] = [
   ['who won the 2022 world cup?', 'no'],
   ['when does path of exile 2 next league start?', 'yes'],
   ['is there a familiar hero like mcginnis in overwatch?', 'maybe'],
+  // poe2 owns these: the search must stay on SEARCH_DOMAINS.poe2 (DOMAIN! flags a stray)
+  ['was spark nerfed in poe2 1.0?', 'yes'],
+  ['what is the best league starter build in poe2 right now?', 'yes'],
+  ['when is the next poe2 hotfix?', 'yes'],
 ]
 
 const system = buildSystemPrompt()
@@ -59,14 +63,20 @@ for (const [ask, want] of CASES) {
       max_tokens: SEARCH_MAX_TOKENS,
       thinking: thinkingOff(SMART_MODEL),
       system: [{ type: 'text', text: system }],
-      tools: WEB_SEARCH_TOOL,
+      tools: searchTools(build.owningGame),
       messages: [{ role: 'user', content: `${build.text}\n\n${searchHint(ask)}` }],
     }),
     signal: AbortSignal.timeout(SEARCH_TIMEOUT),
   }).catch((e) => ({ ok: false, status: 0, text: async () => String(e), json: async () => null }) as Response)
   const ms = Date.now() - t0
   if (!res.ok) { console.log(`ERROR ${res.status} ${ask} — ${(await res.text()).slice(0, 120)}`); continue }
-  const data = await res.json() as { content: { type: string; text?: string }[]; stop_reason: string; usage?: { server_tool_use?: { web_search_requests?: number } } }
+  const data = await res.json() as { content: { type: string; text?: string; content?: unknown }[]; stop_reason: string; usage?: { server_tool_use?: { web_search_requests?: number } } }
+  // every result host, checked against the owning game's allowlist
+  const hosts = data.content.filter((b) => b.type === 'web_search_tool_result' && Array.isArray(b.content))
+    .flatMap((b) => (b.content as { url?: string }[]).map((r) => { try { return new URL(r.url ?? '').hostname } catch { return '' } }))
+    .filter(Boolean)
+  const allow = build.owningGame ? SEARCH_DOMAINS[build.owningGame] : undefined
+  const stray = allow ? hosts.filter((h) => !allow.some((d) => h === d || h.endsWith(`.${d}`))) : []
   const n = data.usage?.server_tool_use?.web_search_requests ?? 0
   searches += n
   const text = finalText(data.content)
@@ -74,6 +84,7 @@ for (const [ask, want] of CASES) {
   if (verdict === 'WRONG') wrong++
   const urls = /https?:\/\/|www\./i.test(text) ? ' URL!' : ''
   const preamble = /^(let me|i'?ll) (look|check|search)/i.test(text) ? ' PREAMBLE!' : ''
-  console.log(`${verdict.padEnd(5)} search=${n} ${String(ms).padStart(5)}ms stop=${data.stop_reason}${urls}${preamble}  ${ask}\n      -> ${text}`)
+  const domain = stray.length ? ` DOMAIN!(${stray.join(',')})` : ''
+  console.log(`${verdict.padEnd(5)} search=${n} ${String(ms).padStart(5)}ms stop=${data.stop_reason}${urls}${preamble}${domain}  ${ask}\n      -> ${text}${hosts.length ? `\n      hosts: ${[...new Set(hosts)].join(' ')}` : ''}`)
 }
 console.log(`\n${searches} searches, ${wrong} wrong calls`)

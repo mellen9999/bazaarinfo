@@ -21,6 +21,15 @@ const STAT_WORD = STAT_WORDS
 const STAT = `(?:${STAT_WORD})(?:e?s|ed|ing)?`
 const CLAIM_AFTER = new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*%?\\s*${STAT}\\b`, 'gi')
 const CLAIM_BEFORE = new RegExp(`\\b${STAT}\\s*(?:of|is|at|to|for)?\\s*(\\d+(?:\\.\\d+)?)`, 'gi')
+// a game with its own vocabulary (poe2) widens the claim words for that check only
+function claimRes(extraWords?: string): RegExp[] {
+  if (!extraWords) return [CLAIM_AFTER, CLAIM_BEFORE]
+  const stat = `(?:${STAT_WORD}|${extraWords})(?:e?s|ed|ing)?`
+  return [
+    new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*%?\\s*${stat}\\b`, 'gi'),
+    new RegExp(`\\b${stat}\\s*(?:of|is|at|to|for)?\\s*(\\d+(?:\\.\\d+)?)`, 'gi'),
+  ]
+}
 
 // numbers that are never stat claims even when a stat word is nearby
 const NEVER_A_STAT = /^(?:19|20)\d\d$/
@@ -45,10 +54,10 @@ export function hasFabricatedDataRef(text: string, hasGameData: boolean, searche
   return FAKE_DATA_PATTERN.test(t)
 }
 
-export function findUngroundedStats(reply: string, context: string): string[] {
+export function findUngroundedStats(reply: string, context: string, extraWords?: string): string[] {
   const grounded = new Set((context.match(/\d+(?:\.\d+)?/g) ?? []))
   const bad = new Set<string>()
-  for (const re of [CLAIM_AFTER, CLAIM_BEFORE]) {
+  for (const re of claimRes(extraWords)) {
     re.lastIndex = 0
     for (const m of reply.matchAll(re)) {
       const n = m[1]

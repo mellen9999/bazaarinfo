@@ -310,3 +310,15 @@ describe('poe2 sections as grounding', () => {
     expect(eligible('when does the poe2 league start', { contextSections: [{ name: 'schedule', len: 300 }, { name: 'gameNow', len: 400 }] })).toBe(true)
   })
 })
+
+describe('searchTools', () => {
+  it('scopes an owned poe2 ask to the poe2 sources', () => {
+    const [tool] = gate.searchTools('poe2')
+    expect(tool.allowed_domains).toEqual([...gate.SEARCH_DOMAINS.poe2])
+    expect(tool.max_uses).toBe(1)
+  })
+  it('leaves every other ask on the open web', () => {
+    expect(gate.searchTools(null)).toBe(gate.WEB_SEARCH_TOOL)
+    expect(gate.searchTools('deadlock')).toBe(gate.WEB_SEARCH_TOOL)
+  })
+})

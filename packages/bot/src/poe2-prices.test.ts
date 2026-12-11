@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
-  pickPoe2League, parseOverview, formatPrice, matchPrices, formatPoe2Prices, isPoe2EconIntent,
+  pickPoe2League, parseOverview, formatPrice, matchPrices, formatPoe2Prices, isPoe2EconIntent, weekChange,
   getPoe2PricesLine, __setPoe2Prices, type Poe2Prices,
 } from './poe2-prices'
 
@@ -147,5 +147,27 @@ describe('empty current league', () => {
   it('a stale empty note drops out', () => {
     __setPoe2Prices(null, { league: 'Conquerors of Wraeclast', at: Date.now() - 7 * 60 * 60 * 1000 })
     expect(getPoe2PricesLine('how much is a divine')).toBe('')
+  })
+})
+
+describe('7-day trend', () => {
+  it('only reads a complete week', () => {
+    expect(weekChange({ totalChange: 40.84, data: [5.86, -24.78, -27.43, -47.62, -19.35, 0.03, 40.84] })).toBe(41)
+    expect(weekChange({ totalChange: 300, data: [0, 300] })).toBeUndefined() // launch day: one swing is not a week
+    expect(weekChange({ totalChange: 12, data: [1, 2, null, 4, 5, 6, 12] })).toBeUndefined()
+    expect(weekChange(null)).toBeUndefined()
+  })
+  it('prints the trend on a matched item, never on the base rates', () => {
+    const parsed = parseOverview({
+      core: { rates: { exalted: 1000, chaos: 40 }, primary: 'divine' },
+      lines: [
+        { id: 'exalted', primaryValue: 0.001, sparkline: { totalChange: 79.5, data: [1, 2, 3, 4, 5, 6, 79.5] } },
+        { id: 'mirror', primaryValue: 400, sparkline: { totalChange: -12.2, data: [0, -1, -2, -3, -4, -5, -12.2] } },
+      ],
+      items: [{ id: 'exalted', name: 'Exalted Orb' }, { id: 'mirror', name: 'Mirror of Kalandra' }],
+    })!
+    const line = formatPoe2Prices({ fetchedAt: Date.now(), league: 'L', ...parsed }, 'how much is a mirror vs an exalt')
+    expect(line).toMatch(/Mirror of Kalandra 400 divine \(-12% 7d\)/)
+    expect(line).not.toMatch(/\+80% 7d/) // exalted is a base rate: it's the ladder, not a hit
   })
 })

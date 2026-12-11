@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak } from './ai-verify'
+import { POE2_STAT_WORDS } from './stat-words'
 
 const CARD = 'Game data:\nPumpkin (Vanessa, Medium) — Heal 30/45/60. Cooldown 7 seconds.\n---\n[USER]: what does pumpkin do'
 
@@ -195,5 +196,21 @@ describe('findWrongClockTimes — a time the Clock section never gave is the mod
 
   it('never fires without a Clock section — the bot talks times all day', () => {
     expect(findWrongClockTimes('stream at 8:35am', 'Right now: wednesday 4 nov 2026, 20:35 ET.')).toEqual([])
+  })
+})
+
+describe('findUngroundedStats with poe2 vocabulary', () => {
+  const card = 'PoE2 data: Headhunter — poe2 unique, Belt (Heavy Belt), req lvl 50. +(40-60) to maximum Life; +(10-20) to Strength; When you kill a Rare monster, you gain its Modifiers for 60 seconds'
+  it('passes a reply built from the card', () => {
+    expect(findUngroundedStats('heavy belt, req lvl 50, +40-60 life, +10-20 str/dex, steal rare mods for 60 seconds', card, POE2_STAT_WORDS)).toEqual([])
+  })
+  it('catches a roll the card does not have', () => {
+    expect(findUngroundedStats('headhunter gives +70-90 life and 45% stun threshold', card, POE2_STAT_WORDS)).toEqual(['90', '45'])
+  })
+  it('leaves counts and chat numbers alone', () => {
+    expect(findUngroundedStats('kill 2 more rares, kripp died 4 times already', card, POE2_STAT_WORDS)).toEqual([])
+  })
+  it('the bazaar check is unchanged without the extra words', () => {
+    expect(findUngroundedStats('gives +70 life', card)).toEqual([])
   })
 })

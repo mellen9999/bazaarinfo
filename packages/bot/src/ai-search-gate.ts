@@ -24,6 +24,19 @@ export const SEARCH_TIMEOUT = 45_000
 export const SEARCH_MAX_TOKENS = 220
 export const WEB_SEARCH_TOOL = [{ type: 'web_search_20260209', name: 'web_search', max_uses: 1 }]
 
+// the stale-web twin of stale memory: live 2026-12-10 a poe2 search surfaced "1.0 delayed, no
+// date yet" pages a month after the date was announced. an ask a game owns searches that
+// game's own sites, its wiki and db, the market, and the guide sites chat actually cites.
+export const SEARCH_DOMAINS: Readonly<Record<string, readonly string[]>> = {
+  poe2: ['pathofexile.com', 'pathofexile2.com', 'poe2wiki.net', 'poe2db.tw', 'poe.ninja', 'maxroll.gg', 'mobalytics.gg', 'reddit.com'],
+}
+
+/** The search tool for an ask — scoped to the owning game's sources when it has a list. */
+export function searchTools(game: string | null | undefined): Record<string, unknown>[] {
+  const domains = game ? SEARCH_DOMAINS[game] : undefined
+  return domains ? [{ ...WEB_SEARCH_TOOL[0], allowed_domains: [...domains] }] : WEB_SEARCH_TOOL
+}
+
 // positive rule only. the old hint listed what NOT to search ("never for opinions, banter,
 // chat...") and the model narrated its choice back to chat — "no need to search, this is
 // just banter", 11 times in three weeks. the gate below keeps those asks off the tool in

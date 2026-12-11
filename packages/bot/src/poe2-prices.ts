@@ -27,6 +27,7 @@ export interface Poe2Price {
   id: string
   n: string
   v: number // value in `primary` (divine) units
+  c?: number // % change in value over the last 7 days — only when poe.ninja has all 7 days
 }
 
 export interface Poe2Prices {
@@ -70,10 +71,12 @@ export function parseOverview(json: unknown): { primary: string; rates: Record<s
     if (typeof it?.id === 'string' && typeof it.name === 'string') names.set(it.id, it.name)
   }
   const items: Poe2Price[] = []
-  for (const l of d.lines as { id?: unknown; primaryValue?: unknown }[]) {
+  for (const l of d.lines as { id?: unknown; primaryValue?: unknown; sparkline?: unknown }[]) {
     const n = typeof l?.id === 'string' ? names.get(l.id) : undefined
     const v = Number(l?.primaryValue)
-    if (n && typeof l.id === 'string' && Number.isFinite(v) && v > 0) items.push({ id: l.id, n, v })
+    if (!n || typeof l.id !== 'string' || !Number.isFinite(v) || v <= 0) continue
+    const c = weekChange(l.sparkline)
+    items.push(c === undefined ? { id: l.id, n, v } : { id: l.id, n, v, c })
   }
   if (items.length === 0) return null
   const rates: Record<string, number> = {}
@@ -84,6 +87,18 @@ export function parseOverview(json: unknown): { primary: string; rates: Record<s
     }
   }
   return { primary: typeof d.core?.primary === 'string' ? d.core.primary : 'divine', rates, items }
+}
+
+/**
+ * The 7-day change, only when the week is complete. a brand-new league has a day or two of
+ * points, and "+300% this week" off one launch-day swing is a number that isn't true.
+ */
+export function weekChange(spark: unknown): number | undefined {
+  const s = spark as { totalChange?: unknown; data?: unknown } | null
+  if (!s || !Array.isArray(s.data) || s.data.length < 7) return undefined
+  if (!s.data.every((x) => typeof x === 'number' && Number.isFinite(x))) return undefined
+  const c = s.totalChange
+  return typeof c === 'number' && Number.isFinite(c) ? Math.round(c) : undefined
 }
 
 /** 1056 → "1056", 35.44 → "35.4", 0.5 → "0.5", 0.0123 → "0.012" */
@@ -154,7 +169,7 @@ export function formatPoe2Prices(p: Poe2Prices | null, query: string, now = Date
   // the base currencies ARE the rates line — a second "Divine Orb 1 divine" is noise
   const hits = matchPrices(p.items, query)
     .filter((it) => it.id !== p.primary && !(it.id in p.rates))
-    .map((it) => `${it.n} ${formatPrice(p, it.v)}`)
+    .map((it) => `${it.n} ${formatPrice(p, it.v)}${it.c ? ` (${it.c > 0 ? '+' : ''}${it.c}% 7d)` : ''}`)
   const body = [rates, ...hits].filter(Boolean).join('; ')
   if (!body) return ''
   return `PoE2 prices (poe.ninja, ${p.league} softcore, updated ${mins}m ago — market averages, they move by the hour): ${body}`

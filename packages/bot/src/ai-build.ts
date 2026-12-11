@@ -138,7 +138,7 @@ export function shapeLine(recent: string[]): string {
 }
 // --- user message builder ---
 
-export interface UserMessageResult { text: string; hasGameData: boolean; isPasta: boolean; isCreative: boolean; isContinuation: boolean; isRememberReq: boolean; hasStats: boolean; contextSections: { name: string; len: number }[] }
+export interface UserMessageResult { text: string; owningGame: 'poe2' | null; hasGameData: boolean; isPasta: boolean; isCreative: boolean; isContinuation: boolean; isRememberReq: boolean; hasStats: boolean; contextSections: { name: string; len: number }[] }
 // A budget-managed context section. `base` sets default priority (lower = kept
 // first); `boost` lifts it when the query makes it relevant; `trunc` allows a
 // newline-bounded partial include instead of dropping wholesale when budget is tight.
@@ -997,5 +997,5 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   // hasStats waives the STAT_LEAK output guard — scope it to standingsLine only (the
   // asker's own injected standings). aggregate bot stats (statsLine) say nothing about
   // the asker, so they must not license "you have 47 lookups today"-style leaks.
-  return { text, hasGameData, isPasta, isCreative, isContinuation: isContinuationLike, isRememberReq, hasStats: !!standingsLine, contextSections: sectionSizes }
+  return { text, owningGame: poe2Owns ? 'poe2' : null, hasGameData, isPasta, isCreative, isContinuation: isContinuationLike, isRememberReq, hasStats: !!standingsLine, contextSections: sectionSizes }
 }

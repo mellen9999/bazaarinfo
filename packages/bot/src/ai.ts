@@ -15,7 +15,7 @@ export { initSummarizer, initLearner, maybeFetchTwitchInfo, maybeUpdateMemo, may
 
 import { sanitize, plainDashes, stripInputEcho, stripLeadingAskEcho, dedupeUserEmote, isModelRefusal, hasHallucinatedStats, ASK_COUNT_LEAK, COT_LEAK, SCOPE_DODGE, SOURCE_LIE, SCHEDULE_DENIAL, SETTINGS_TALK } from './ai-sanitize'
 import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak, hasFabricatedDataRef, findFalseDenials } from './ai-verify'
-import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, WEB_SEARCH_TOOL, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, SEARCH_FAILED_HINT } from './ai-search-gate'
+import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, searchTools, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, SEARCH_FAILED_HINT } from './ai-search-gate'
 import { notify } from './notify'
 import { repairTruncation, isStub, cutPageChrome, endsDangling } from './ai-truncate'
 import { getChannelGame, getAiCooldown, getGlobalAiCooldown, recordUsage, cbIsOpen, cbRecordSuccess, cbRecordFailure, AI_VIP, isAiChannelEnabled, AI_MAX_QUEUE, cacheExchange, aiQueueDepth, acquireAiSlot, incrementQueue, decrementQueue, isOverDailyCap, isRepeatAbuse, isUserOverDailyAiCap, USER_CAP_LINE, noteUserAiRequest, getChannelRecentResponses, isLiveStateKnown, isChannelLive } from './ai-cache'
@@ -34,6 +34,7 @@ import { isHsCardQuery, isHearthstoneCategory, refreshHsCardsIfNeeded } from './
 import { isGrQuery, isGuildrunCategory, refreshGuildrunIfNeeded } from './guildrun'
 import { refreshGrNewsIfNeeded } from './guildrun-news'
 import { isPoe2Query, isPoe2Category, refreshPoe2IfNeeded } from './poe2'
+import { POE2_STAT_WORDS } from './stat-words'
 import { isPoe2EconIntent, refreshPoe2PricesIfNeeded, hasPoe2Prices } from './poe2-prices'
 import { prefetchGameDossier, canonicalGameName } from './game-dossier'
 import { isStreamerAsk, FOLLOW_ASK_RE, channelNamedIn, maybeFetchChannelSnapshot, maybeFetchFollowageFor } from './twitch-profile'
@@ -568,7 +569,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         max_tokens: useTools ? SEARCH_MAX_TOKENS : effectiveMaxTokens,
         ...noThinking(model),
         system: [{ type: 'text' as const, text: systemPrompt, cache_control: cacheControl() }],
-        ...(useTools ? { tools: WEB_SEARCH_TOOL } : {}),
+        ...(useTools ? { tools: searchTools(build.owningGame) } : {}),
         messages,
       }
 
@@ -716,8 +717,12 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
       // logged game replies found both, and nothing else — without these it would have retried
       // a pasta and a pokémon answer, then dropped them.
       // a searched reply carries numbers from the web, which are in no context section
-      if (hasGameData && !isCreative && !OTHER_GAME_RE.test(query) && searched === 0) {
-        const ungrounded = findUngroundedStats(result.text, userMessage)
+      // a named game is exempt because its numbers come from memory — unless its own data was
+      // injected: then the card IS the truth (live 2026-12-11 a lich roast invented a
+      // "40-life node" next to real poe2 notables)
+      const poe2Data = contextSections.some((s) => s.name === 'poe2')
+      if (hasGameData && !isCreative && (!OTHER_GAME_RE.test(query) || poe2Data) && searched === 0) {
+        const ungrounded = findUngroundedStats(result.text, userMessage, poe2Data ? POE2_STAT_WORDS : undefined)
         if (ungrounded.length > 0) {
           log(`ai: ungrounded stat ${ungrounded.join('/')} against injected data, retrying (attempt ${attempt + 1})`)
           if (retry(`You wrote ${ungrounded.join(' and ')}, which is not in the Game data section. Use only numbers that appear there, or drop the number and answer in words.`)) continue
