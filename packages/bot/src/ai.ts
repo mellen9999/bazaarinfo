@@ -15,7 +15,7 @@ export { initSummarizer, initLearner, maybeFetchTwitchInfo, maybeUpdateMemo, may
 
 import { sanitize, plainDashes, stripInputEcho, stripLeadingAskEcho, dedupeUserEmote, isModelRefusal, hasHallucinatedStats, ASK_COUNT_LEAK, COT_LEAK, SCOPE_DODGE, SOURCE_LIE, SCHEDULE_DENIAL, SETTINGS_TALK } from './ai-sanitize'
 import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak, hasFabricatedDataRef, findFalseDenials } from './ai-verify'
-import { searchEligible, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, WEB_SEARCH_TOOL, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, SEARCH_FAILED_HINT } from './ai-search-gate'
+import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, WEB_SEARCH_TOOL, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, SEARCH_FAILED_HINT } from './ai-search-gate'
 import { notify } from './notify'
 import { repairTruncation, isStub, cutPageChrome, endsDangling } from './ai-truncate'
 import { getChannelGame, getAiCooldown, getGlobalAiCooldown, recordUsage, cbIsOpen, cbRecordSuccess, cbRecordFailure, AI_VIP, isAiChannelEnabled, AI_MAX_QUEUE, cacheExchange, aiQueueDepth, acquireAiSlot, incrementQueue, decrementQueue, isOverDailyCap, isRepeatAbuse, isUserOverDailyAiCap, USER_CAP_LINE, noteUserAiRequest, getChannelRecentResponses, isLiveStateKnown, isChannelLive } from './ai-cache'
@@ -33,7 +33,9 @@ import { isHsRatingQuery, refreshHsIfNeeded } from './hs'
 import { isHsCardQuery, isHearthstoneCategory, refreshHsCardsIfNeeded } from './hs-cards'
 import { isGrQuery, isGuildrunCategory, refreshGuildrunIfNeeded } from './guildrun'
 import { refreshGrNewsIfNeeded } from './guildrun-news'
-import { prefetchGameDossier, canonicalGameName, isUngroundedGame } from './game-dossier'
+import { isPoe2Query, isPoe2Category, refreshPoe2IfNeeded } from './poe2'
+import { isPoe2EconIntent, refreshPoe2PricesIfNeeded, hasPoe2Prices } from './poe2-prices'
+import { prefetchGameDossier, canonicalGameName } from './game-dossier'
 import { isStreamerAsk, FOLLOW_ASK_RE, channelNamedIn, maybeFetchChannelSnapshot, maybeFetchFollowageFor } from './twitch-profile'
 import { findReferencedUser } from './ai-query'
 import * as store from './store'
@@ -306,6 +308,17 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
     refreshGrNewsIfNeeded()
   }
 
+  // poe2 data: same contract. entities refresh behind the turn (daily); prices are only
+  // worth a request on an econ ask, and a COLD price cache is awaited (just the Currency
+  // page, ~1s) so the first "how much is a divine" of a stream isn't answered blind
+  if (isPoe2Query(query) || isPoe2Category(getChannelGame(ctx.channel))) {
+    refreshPoe2IfNeeded()
+    if (isPoe2EconIntent(query)) {
+      const warm = refreshPoe2PricesIfNeeded()
+      if (!hasPoe2Prices()) await warm
+    }
+  }
+
   // any other title named in the ask warms its dossier (steam/wikipedia, not awaited —
   // the first ask may miss, the next lands warm). the on-stream game is warmed by the
   // helix poll the moment it changes, so a live ask never waits.
@@ -370,7 +383,10 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   // the model still decides whether to use it; the hint rides in the user message so the
   // cached system prompt is untouched.
   const searchesToday = (() => { try { return db.getWebSearchesToday() } catch { return 0 } })()
-  const offerSearch = searchEligible(query, build, inFlightSearches, searchesToday)
+  // a live stream of a game we have no dump for makes an unnamed game ask ("how much is a divine")
+  // an other-game ask too — one definition, shared with the stat guards below
+  const liveOther = isLiveOtherAsk(getChannelGame(ctx.channel), query)
+  const offerSearch = searchEligible(query, build, inFlightSearches, searchesToday, liveOther)
   // compact "section:chars,section:chars" record of what the model actually saw —
   // names and sizes only, never content (see formatContextSummary in ai-build.ts).
   const contextSummary = formatContextSummary(contextSections)
@@ -397,7 +413,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   const fancyDirective = fancyStyle
     ? `${userMessage}\n\n[Write the reply in PLAIN ASCII letters and digits only — no unicode, fancy, or special characters. A fancy font is applied automatically afterward, so do not stylize it yourself.]`
     : userMessage
-  const messages: unknown[] = [{ role: 'user', content: offerSearch ? `${fancyDirective}\n\n${searchHint(query)}` : fancyDirective }]
+  const messages: unknown[] = [{ role: 'user', content: offerSearch ? `${fancyDirective}\n\n${searchHint(query, liveOther)}` : fancyDirective }]
   let start = Date.now()
   // hard cap on one request's total time. this is THE latency lever: when Anthropic is slow,
   // all AI_MAX_CONCURRENT slots sit at this deadline and a queue builds — every queued request
@@ -660,7 +676,6 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
       // entities ("do relics trigger on drones").
       // …or the channel is live on a non-bazaar title and the ask isn't a bazaar term:
       // "how much hp does the act 2 boss have" during a diablo stream is about diablo.
-      const liveOther = isUngroundedGame(getChannelGame(ctx.channel)) && !isGameTerm(query)
       const isOtherGame = !hasGameData && (OTHER_GAME_RE.test(query) || liveOther)
       if (!hasGameData && hasHallucinatedStats(result.text, isCreative, isOtherGame || searched > 0)) {
         log(`ai: hallucinated stats without game data, retrying (attempt ${attempt + 1})`)
@@ -700,7 +715,8 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
       // about another game gets real numbers from that game. replaying the guard over 679
       // logged game replies found both, and nothing else — without these it would have retried
       // a pasta and a pokémon answer, then dropped them.
-      if (hasGameData && !isCreative && !OTHER_GAME_RE.test(query)) {
+      // a searched reply carries numbers from the web, which are in no context section
+      if (hasGameData && !isCreative && !OTHER_GAME_RE.test(query) && searched === 0) {
         const ungrounded = findUngroundedStats(result.text, userMessage)
         if (ungrounded.length > 0) {
           log(`ai: ungrounded stat ${ungrounded.join('/')} against injected data, retrying (attempt ${attempt + 1})`)

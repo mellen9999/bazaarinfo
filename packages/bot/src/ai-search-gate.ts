@@ -1,4 +1,5 @@
-import { isLowValue, isShortResponse, OTHER_GAME_RE } from './ai-query'
+import { isLowValue, isShortResponse, isGameTerm, OTHER_GAME_RE } from './ai-query'
+import { isUngroundedGame } from './game-dossier'
 import type { UserMessageResult } from './ai-build'
 
 // the bot's one way to CHECK a fact instead of stating memory: anthropic's server-side web
@@ -36,9 +37,20 @@ export const SEARCH_HINT =
 const OTHER_GAME_SEARCH_HINT =
   'This ask is about another game. Games get new heroes, items, patches and metas after your training, so your memory of it is out of date: search first for any fact, pick, recommendation or meta take about it, and never say something in it does not exist without searching.'
 
-/** The hint for an offered search — firmer when the ask names another game. */
-export function searchHint(query: string): string {
-  return OTHER_GAME_RE.test(query) ? `${SEARCH_HINT} ${OTHER_GAME_SEARCH_HINT}` : SEARCH_HINT
+/**
+ * An ask during a live stream of a game the bot has no dump for, that doesn't read as a
+ * Bazaar term: it is about THAT game even though it never says so ("how much is a divine",
+ * "best ascendancy for spark" on a PoE2 stream). Without this the model got the soft hint
+ * and answered from stale memory — the exact failure a named game already avoids. The one
+ * definition, shared with the stat guards in ai.ts.
+ */
+export function isLiveOtherAsk(liveGame: string | null | undefined, query: string): boolean {
+  return isUngroundedGame(liveGame) && !isGameTerm(query)
+}
+
+/** The hint for an offered search — firmer when the ask is about another game, named or live. */
+export function searchHint(query: string, liveOther = false): string {
+  return OTHER_GAME_RE.test(query) || liveOther ? `${SEARCH_HINT} ${OTHER_GAME_SEARCH_HINT}` : SEARCH_HINT
 }
 
 // the model talking about its own search decision ("no need to search", "doesn't need a
@@ -79,7 +91,7 @@ export const OPINION_RE = /\b(?:your|you)\b[^?]{0,40}\b(?:favou?rite|opinion|rat
 // ambient sections (the live board, the on-stream game's dossier) are NOT here: they ride
 // along on every ask during a stream and say nothing about a real-world fact.
 export const GROUNDING_SECTIONS: ReadonlySet<string> = new Set([
-  'weather', 'clock', 'shirt', 'schedule', 'worldCup', 'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews',
+  'weather', 'clock', 'shirt', 'schedule', 'worldCup', 'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices',
   'patch', 'patchNotes', 'officialEvent', 'triviaRef', 'triviaStandings', 'self', 'gameBlock',
 ])
 // when the ask NAMES another game, only data about that game (or the bot) grounds it. the
@@ -87,8 +99,17 @@ export const GROUNDING_SECTIONS: ReadonlySet<string> = new Set([
 // bazaar item, "when does the poe2 league start" hit the stream schedule — and would close
 // the gate on exactly the asks it exists for.
 const OTHER_GAME_GROUNDING: ReadonlySet<string> = new Set([
-  'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'triviaRef', 'triviaStandings', 'self',
+  'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices', 'triviaRef', 'triviaStandings', 'self',
 ])
+// poe2 data says what a thing IS (a unique's mods, a gem's text, today's price) — it is the
+// whole answer to a lookup and none of the answer to "is it good": that is a meta take, and
+// the wiki carries no meta. on those asks the poe2 sections stop closing the gate.
+const POE2_SECTIONS: ReadonlySet<string> = new Set(['poe2', 'poe2Prices'])
+const META_ASK_RE = /\b(?:best|worst|meta|tier ?list|strongest|weakest|op|broken|nerf(?:ed|s)?|buff(?:ed|s)?|recommend\w*|viable|better|good|bad|strong|weak|farm(?:ing)?|builds?|league ?start(?:er)?|should i)\b/i
+// during a live stream the subject exclusion still guards chat / the streamer — only the
+// Bazaar-ish words in NOT_SEARCHABLE_RE ("board", "build", "points") stop counting, because
+// on another game's stream they mean that game
+const LIVE_SUBJECT_RE = /\b(chat|kripp\w*|krip|mellen|streams?|trivia|leaderboard|miss(?:ed)?|memos?)\b/i
 // "the story behind the song" / "the history of X" reads as creative to the pasta detector,
 // but it is a fact ask about a real thing — the oasis b-side fabrication was one of these.
 const KNOWLEDGE_STORY_RE = /\b(story|history|origin|meaning|lore)\s+(behind|of)\b/i
@@ -98,8 +119,11 @@ type Build = Pick<UserMessageResult, 'hasGameData' | 'isPasta' | 'isCreative' | 
 /**
  * Should this ask be offered the web search tool? Pure: capacity is passed in.
  * A named other game bypasses the subject exclusion — it is the clearest search case.
+ * `liveOther` (isLiveOtherAsk) is the same game signal without the name: it earns the
+ * other-game grounding rules and the Bazaar-coincidence bypass, but NOT the opinion or
+ * chat/streamer exclusions — banter is most of what chat says on any stream.
  */
-export function searchEligible(query: string, build: Build, inFlight: number, searchesToday: number): boolean {
+export function searchEligible(query: string, build: Build, inFlight: number, searchesToday: number, liveOther = false): boolean {
   if (WEB_SEARCH_DAILY_CAP === 0) return false
   if (searchesToday >= WEB_SEARCH_DAILY_CAP || inFlight >= MAX_INFLIGHT_SEARCHES) return false
   if (build.isPasta || build.isContinuation || build.isRememberReq) return false
@@ -108,12 +132,14 @@ export function searchEligible(query: string, build: Build, inFlight: number, se
   if (!QUESTION_RE.test(query) || ARITHMETIC_RE.test(query)) return false
   // "why?" — a reaction, not a fact ask. two words is the floor ("who's faker?")
   if (query.trim().split(/\s+/).length < 2) return false
-  const otherGame = OTHER_GAME_RE.test(query)
-  if (!otherGame && OPINION_RE.test(query)) return false
+  const named = OTHER_GAME_RE.test(query)
+  const otherGame = named || liveOther
+  if (!named && OPINION_RE.test(query)) return false
   if (build.hasGameData && !otherGame) return false
   const grounding = otherGame ? OTHER_GAME_GROUNDING : GROUNDING_SECTIONS
-  if (build.contextSections.some((s) => grounding.has(s.name))) return false
-  if (NOT_SEARCHABLE_RE.test(query) && !otherGame) return false
+  const meta = otherGame && META_ASK_RE.test(query)
+  if (build.contextSections.some((s) => grounding.has(s.name) && !(meta && POE2_SECTIONS.has(s.name)))) return false
+  if (!named && (liveOther ? LIVE_SUBJECT_RE : NOT_SEARCHABLE_RE).test(query)) return false
   return true
 }
 

@@ -19,6 +19,8 @@ import { enableAiForChannel, disableAiForChannel, markLiveStateKnown, setStreamI
 import { noteStreamThumb, noteStreamOffline, onShirtChange } from './shirt'
 import { refreshGuildrunIfNeeded } from './guildrun'
 import { refreshGrNewsIfNeeded } from './guildrun-news'
+import { refreshPoe2IfNeeded } from './poe2'
+import { refreshPoe2PricesIfNeeded } from './poe2-prices'
 import { refreshHsCardsIfNeeded } from './hs-cards'
 import { prefetchGameDossier } from './game-dossier'
 import { parseBadges, badgeKey } from './badges'
@@ -400,6 +402,14 @@ loadDescriptionCache().then(async () => {
 // and a cold cache means the first guildrun question of a stream gets zero grounding.
 refreshGuildrunIfNeeded()
 refreshGrNewsIfNeeded()
+
+// path of exile 2 (1.0 launched 2026-12-11): wiki cards + poe.ninja prices, warmed at startup
+// so the first question of a stream is grounded. the card TTL (6h — launch week hotfixes and
+// the wiki catching up on new content move faster than daily) gates the hourly tick; prices
+// are lazy (an econ ask) and only the empty-league check runs here.
+refreshPoe2IfNeeded()
+void refreshPoe2PricesIfNeeded()
+setInterval(() => refreshPoe2IfNeeded(), 60 * 60_000)
 
 // load topical (HN + r/popular) digest — refresh every 4h for fresh world-knowledge in creative path
 refreshTopicalDigest().catch((e) => log(`topical digest load failed: ${e}`))

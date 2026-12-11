@@ -10,6 +10,7 @@ import { isHsRatingQuery, extractSubject, hsContext } from './hs'
 import { isHsCardQuery, isHsCardIntent, isHearthstoneCategory, hsCardContext } from './hs-cards'
 import { isGrQuery, isGrIntent, isGuildrunCategory, grContext, grKeywordCard } from './guildrun'
 import { getGrNewsLine } from './guildrun-news'
+import { isPoe2Query, isPoe2Category, poe2Context } from './poe2'
 import { getGameDossierLine, isUngroundedGame, canonicalGameName } from './game-dossier'
 import { getWeatherLine } from './weather'
 import { getClockLine, type Instant } from './clock'
@@ -249,6 +250,31 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   const grOwnsKeyword = (grLive || isGrQuery(query)) && !/\bbazaar\b/i.test(query) && !!grKeywordCard(query)
   if (grOwnsKeyword) entities.glossary = []
 
+  // path of exile 2: the ask names it (or an entity only it has), or the channel is live on
+  // it. poe2 owns the ask unless it names the bazaar / hearthstone / guildrun, or — live
+  // only — a real Bazaar entity matched and poe2 matched nothing (the home game wins a
+  // collision that poe2 itself can't claim). when poe2 owns, the Bazaar's data is dropped
+  // BEFORE the prompt is built: "rage" is Karnok's glossary line and a PoE2 mechanic, and
+  // two games' rules for one word in one prompt is the mixing both dumps forbid.
+  const poe2Named = isPoe2Query(query)
+  const poe2Asked = (poe2Named || isPoe2Category(getChannelGame(ctx.channel)))
+    && !/\bbazaar\b/i.test(query) && !isHsCardQuery(query) && !isGrQuery(query)
+  const poe2 = poe2Asked ? poe2Context(query) : { text: '', prices: '', grounded: false }
+  const poe2Owns = poe2Asked && (poe2Named || poe2.grounded
+    || !(entities.cards.length > 0 || entities.monsters.length > 0 || !!entities.hero))
+  if (poe2Owns) {
+    entities.cards = []
+    entities.monsters = []
+    entities.events = []
+    entities.hero = undefined
+    entities.tag = undefined
+    entities.glossary = []
+    // only the kripp and poe2 lines survive ("rage" must not pull in the Karnok entry)
+    entities.knowledge = entities.knowledge.filter((k) => /^(?:Kripp|PoE2)\b/.test(k))
+  }
+  const poe2Line = poe2Owns && poe2.text ? `\n${poe2.text}` : ''
+  const poe2PricesLine = poe2Owns && poe2.prices ? `\n${poe2.prices}` : ''
+
   // channel voice — how chat actually talks (compact for game Qs, full for banter)
   const voiceLine = getChannelVoiceContext(ctx.channel, entities.isGame)
   const voiceBlock = voiceLine ? `\n${voiceLine}` : ''
@@ -280,12 +306,15 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   const ambientBoardLine = !boardShaped ? getBoardLine(ctx.channel, true) : ''
   let gameBlock = ''
   let hasGameData = false
-  if (entities.isGame || boardLine) {
+  if (entities.isGame || boardLine || poe2Owns) {
     const knowledge = entities.knowledge.length > 0
       ? `\nContext:\n${entities.knowledge.join('\n')}`
       : ''
-    const gameData = [buildGameContext(entities, ctx.channel), boardLine].filter(Boolean).join('\n')
-    hasGameData = !!(gameData || knowledge)
+    // poe2 owns the ask → the Bazaar's roster / card / keyword blocks stay out of the prompt
+    const gameData = [poe2Owns ? '' : buildGameContext(entities, ctx.channel), boardLine].filter(Boolean).join('\n')
+    // on a poe2-owned ask the knowledge line is a fact anchor, not data: only real poe2
+    // cards / prices (set below) license the stat guards to relax
+    hasGameData = !!(gameData || (knowledge && !poe2Owns))
     gameBlock = [
       knowledge,
       gameData ? `\nGame data:\n${gameData}` : '',
@@ -572,6 +601,8 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     : { text: '', grounded: false }
   const grLine = gr.text ? `\n${gr.text}` : ''
   if (gr.grounded) hasGameData = true
+  // poe2 real data in the prompt licenses the stat guards to relax, same as guildrun's
+  if (poe2Owns && poe2.grounded) hasGameData = true
 
   // whatever else is on stream (or named in the ask) gets its dossier: genre, studio,
   // release, price, blurb, newest steam news. the anchor for a 2026 title the model
@@ -760,8 +791,8 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   // term, but the bazaar "do NOT state the mechanic" nudge would only fight the answer
   // (and, with web search offered, the search). its dossier line anchors it instead.
   // an official event announcement in context IS the data for an event ask
-  const noGameData = entities.isGame && !hasGameData && !namedGame && !officialEvent
-  const noVerifiedDefinition = entities.isGame && DEFINITIONAL_INTENT.test(query)
+  const noGameData = entities.isGame && !hasGameData && !namedGame && !officialEvent && !poe2Owns
+  const noVerifiedDefinition = entities.isGame && !poe2Owns && DEFINITIONAL_INTENT.test(query)
     && !/\b(best|worst|good|bad|meta|tier|build|strong|weak|viable|worth|better|op|broken|heroes?|comp|loadout|strat|counter)\b/i.test(query)
     && !gr.grounded // a guildrun-grounded answer is a verified definition, not a gap
     && entities.glossary.length === 0 && entities.knowledge.length === 0
@@ -912,6 +943,10 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     // guildrun data: same never-evict tier for the same reason — a 2026 game has no
     // safe memory to fall back on, so evicting this IS the hallucination
     { name: 'guildrun', text: grLine, base: -104.35 },
+    // path of exile 2: the same never-evict tier — a game whose 1.0 patch is newer than the
+    // model has no safe memory, and the live price is wrong by construction from memory
+    { name: 'poe2', text: poe2Line, base: -104.34 },
+    { name: 'poe2Prices', text: poe2PricesLine, base: -104.33 },
     // the on-stream game's dossier: what "this game" means right now. same tier — a
     // 2026 title answered from memory is the hallucination
     { name: 'gameNow', text: gameLine, base: -104.3 },

@@ -225,3 +225,88 @@ describe('searchQuery', () => {
     expect(gate.searchQuery(undefined)).toBe('')
   })
 })
+
+// live 2026-12-11 (poe2 1.0 launch): on a Path of Exile 2 stream "how much is a divine" never
+// names the game, so the model got the soft hint and answered from stale memory. the live
+// category is the same signal as a named game.
+describe('live other-game asks (the stream is the game)', () => {
+  const live = (q: string, b: Partial<typeof plain> = {}) => gate.searchEligible(q, { ...plain, ...b }, 0, 0, true)
+
+  it('isLiveOtherAsk: a live non-bazaar game + an ask that is not a bazaar term', () => {
+    expect(gate.isLiveOtherAsk('Path of Exile 2', 'how much is a divine')).toBe(true)
+    expect(gate.isLiveOtherAsk('Path of Exile 2', 'best ascendancy for spark')).toBe(true)
+    expect(gate.isLiveOtherAsk('Diablo IV', 'what is the drop rate on the uber boss')).toBe(true)
+  })
+
+  it('isLiveOtherAsk: never for a bazaar term, a game with its own dump, or no game', () => {
+    expect(gate.isLiveOtherAsk('Path of Exile 2', 'is vanessa strong')).toBe(false) // isGameTerm — bazaar vocabulary keeps its behavior
+    expect(gate.isLiveOtherAsk('Path of Exile 2', 'what does burn do')).toBe(false)
+    expect(gate.isLiveOtherAsk('The Bazaar', 'how much is a divine')).toBe(false)
+    expect(gate.isLiveOtherAsk('Hearthstone', 'how much is a divine')).toBe(false)
+    expect(gate.isLiveOtherAsk('Guildrun', 'how much is a divine')).toBe(false)
+    expect(gate.isLiveOtherAsk('Just Chatting', 'how much is a divine')).toBe(false)
+    expect(gate.isLiveOtherAsk(undefined, 'how much is a divine')).toBe(false)
+  })
+
+  it('the firm other-game hint rides a live ask, the plain one does not', () => {
+    expect(gate.searchHint('how much is a divine', true)).toMatch(/out of date/)
+    expect(gate.searchHint('how much is a divine')).toBe(gate.SEARCH_HINT)
+    expect(gate.searchHint('when is blizzcon 2026', false)).toBe(gate.SEARCH_HINT)
+  })
+
+  it('an incidental bazaar data hit no longer closes the gate on a live other-game ask', () => {
+    const hit = { hasGameData: true, contextSections: [{ name: 'gameBlock', len: 400 }] }
+    expect(eligible('whats the best ascendancy for a minion build', hit)).toBe(false)
+    expect(live('whats the best ascendancy for a minion build', hit)).toBe(true)
+  })
+
+  it('bazaar-ish subject words ("points", "board") stop excluding on another game\'s stream', () => {
+    expect(eligible('how many passive points does the oracle get')).toBe(false)
+    expect(live('how many passive points does the oracle get')).toBe(true)
+  })
+
+  it('chat / streamer subjects stay excluded even live — the stream is mostly banter', () => {
+    for (const q of ['what did chat think of the new ascendancy', 'is kripp playing the new class', 'who is winning the trivia', 'how long has the stream been up'])
+      expect(live(q)).toBe(false)
+  })
+
+  it('opinion asks stay excluded live — only a NAMED game earns that bypass', () => {
+    expect(live('what is your favorite ascendancy')).toBe(false)
+    expect(eligible('which ascendancy would you recommend in poe2')).toBe(true)
+  })
+
+  it('still needs a question, capacity, and the usual banter exclusions', () => {
+    expect(live('divine orb lol')).toBe(false)
+    expect(gate.searchEligible('how much is a divine', plain, 2, 0, true)).toBe(false)
+  })
+})
+
+describe('poe2 sections as grounding', () => {
+  const poe2 = { hasGameData: true, contextSections: [{ name: 'poe2', len: 600 }] }
+  const prices = { hasGameData: true, contextSections: [{ name: 'poe2Prices', len: 200 }] }
+
+  it('matched poe2 data grounds a named poe2 lookup — the search would only compete with it', () => {
+    expect(eligible('what does headhunter do in poe2', poe2)).toBe(false)
+    expect(eligible('how much is a divine in poe2', prices)).toBe(false)
+  })
+
+  it('…and a live-category lookup with the same sections', () => {
+    expect(gate.searchEligible('what does headhunter do', { ...plain, ...poe2 }, 0, 0, true)).toBe(false)
+    expect(gate.searchEligible('how much is an exalt', { ...plain, ...prices }, 0, 0, true)).toBe(false)
+  })
+
+  it('a poe2 ask with NO matched data is still offered the search', () => {
+    expect(eligible('what does the new boss in poe2 drop')).toBe(true)
+    expect(eligible('how do i unlock the new ascendancy in poe2', { contextSections: [{ name: 'gameNow', len: 500 }] })).toBe(true)
+  })
+
+  it('a meta ask is not answered by a card: is-it-good still searches', () => {
+    expect(eligible('is headhunter good in poe2', poe2)).toBe(true)
+    expect(eligible('whats the best build for stormweaver in poe2', poe2)).toBe(true)
+    expect(eligible('what is the best currency to farm in poe2', prices)).toBe(true)
+  })
+
+  it('the stream schedule / stream dossier never close an other-game ask', () => {
+    expect(eligible('when does the poe2 league start', { contextSections: [{ name: 'schedule', len: 300 }, { name: 'gameNow', len: 400 }] })).toBe(true)
+  })
+})

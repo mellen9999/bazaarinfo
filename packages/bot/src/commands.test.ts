@@ -4523,3 +4523,57 @@ describe('addressed without !b', () => {
     expect(second).toContain('posted that just now')
   })
 })
+
+// (kept last: the no-match lines rotate through a module-level counter, and an earlier
+// test asserts on which line it lands on — a poe2 test that whiffs must not shift it)
+// path of exile 2 (1.0 launched 2026-12-11): the same deterministic-name contract as guildrun,
+// keyed on the live category OR the game being named; a bazaar stream is untouched.
+describe('poe2 routing', () => {
+  const cards = [
+    { n: 'Headhunter', k: 'unique' as const, b: 'Belt (Heavy Belt)', r: '50', x: '+(40-60) to maximum Life' },
+    { n: 'Stormweaver', k: 'ascendancy' as const, b: 'Sorceress', x: 'notables: Constant Gale' },
+  ]
+
+  it('a bare poe2 name on a live poe2 stream answers deterministically — no AI call', async () => {
+    const { setChannelGame } = await import('./ai-cache')
+    const { __setPoe2Cards } = await import('./poe2')
+    __setPoe2Cards(cards)
+    setChannelGame('poe2chan-1', 'Path of Exile 2')
+    const r = await handleCommand('!b headhunter', { user: 'u', channel: 'poe2chan-1' })
+    expect(r).toContain('Headhunter — poe2 unique')
+    expect(r).toContain('+(40-60) to maximum Life')
+  })
+
+  it('naming the game works from any channel; an exact name plus "poe2" is still the card', async () => {
+    const { __setPoe2Cards } = await import('./poe2')
+    __setPoe2Cards(cards)
+    const r = await handleCommand('!b stormweaver poe2', { user: 'u', channel: 'plainchan-poe2' })
+    expect(r).toContain('Stormweaver — poe2 ascendancy')
+  })
+
+  it('an opinion question still goes to the AI, not the card', async () => {
+    const { setChannelGame } = await import('./ai-cache')
+    const { __setPoe2Cards } = await import('./poe2')
+    __setPoe2Cards(cards)
+    setChannelGame('poe2chan-2', 'Path of Exile 2')
+    mockAiRespond.mockResolvedValueOnce({ text: 'ai answer', mentions: [] })
+    const r = await handleCommand('!b is headhunter good', { user: 'u', channel: 'poe2chan-2' })
+    expect(r).not.toContain('poe2 unique')
+  })
+
+  it('no poe2 signal: a bazaar channel never gets a poe2 card', async () => {
+    const { __setPoe2Cards } = await import('./poe2')
+    __setPoe2Cards(cards)
+    const r = await handleCommand('!b headhunter', { user: 'u', channel: 'plainchan-poe2b' })
+    expect(r ?? '').not.toContain('poe2')
+  })
+
+  it('a shared keyword is never answered with the bazaar rule as if it were poe2\'s', async () => {
+    const named = await handleCommand('!b what does burn do in poe2', { user: 'u', channel: 'plainchan-poe2c' })
+    expect(named ?? '').not.toContain('Burn:')
+    const { setChannelGame } = await import('./ai-cache')
+    setChannelGame('poe2chan-3', 'Path of Exile 2')
+    const live = await handleCommand('!b what is flying', { user: 'u', channel: 'poe2chan-3' })
+    expect(live).toStartWith('in the bazaar: ')
+  })
+})

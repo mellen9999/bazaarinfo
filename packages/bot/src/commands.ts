@@ -21,6 +21,7 @@ import { handlePingOptOut } from './ping-optout'
 import { isPastaRecall, findChatPasta, isConfidentPasta, pastaText } from './pasta'
 import { glossaryAnswer, isBareKeyword, DEFINITIONAL_INTENT, BUILD_INTENT } from './glossary'
 import { isGuildrunCategory, isGrQuery, grKeywordCard, grExactCard, describeGrCard } from './guildrun'
+import { isPoe2Query, isPoe2Category, poe2ExactCard, stripPoe2Name, describePoe2Card } from './poe2'
 import { enchantAnswer } from './enchants'
 import { getThread } from './chatbuf'
 import { RESERVED_SUBS } from './self'
@@ -603,6 +604,10 @@ async function bazaarinfo(args: string, ctx: CommandContext): Promise<string | n
   // append the live standings table — both paths are deterministic and free.
   // guildrun claims a query while it's the live category (or named), unless the asker
   // says "bazaar" — shared vocabulary means guildrun's rules, not the home game's
+  // path of exile 2 claims a query the same way: named (or an entity only it has), or live
+  const poe2Named = isPoe2Query(cleanArgs) && !isGrQuery(cleanArgs)
+  const poe2Live = !!ctx.channel && isPoe2Category(getChannelGame(ctx.channel))
+  const poe2Ask = (poe2Named || poe2Live) && !/\bbazaar\b/i.test(cleanArgs) && !isGrQuery(cleanArgs)
   const grAsk = (isGrQuery(cleanArgs) || (!!ctx.channel && isGuildrunCategory(getChannelGame(ctx.channel))))
     && !/\bbazaar\b/i.test(cleanArgs)
   {
@@ -622,12 +627,14 @@ async function bazaarinfo(args: string, ctx: CommandContext): Promise<string | n
       }
     }
     const gloss = glossaryAnswer(cleanArgs)
-    if (gloss && !(isBareKeyword(cleanArgs) && store.exact(cleanArgs.trim()))) {
+    // a keyword in a poe2 ask is poe2's ("rage", "ignite"), never the bazaar glossary's: a
+    // named poe2 ask skips it for the AI, and on a live poe2 stream it answers labeled
+    if (gloss && !poe2Named && !(isBareKeyword(cleanArgs) && store.exact(cleanArgs.trim()))) {
       try { db.logCommand(ctx, 'glossary', cleanArgs, 'keyword') } catch {}
       if (ctx.channel && EMBEDDED_STANDINGS_RE.test(cleanArgs)) {
         return withSuffix(gloss + ' | ' + getTriviaScore(ctx.channel), suffix)
       }
-      return withSuffix((grAsk ? 'in the bazaar: ' : '') + gloss, suffix)
+      return withSuffix((grAsk || poe2Live ? 'in the bazaar: ' : '') + gloss, suffix)
     }
   }
 
@@ -640,6 +647,17 @@ async function bazaarinfo(args: string, ctx: CommandContext): Promise<string | n
     if (card) {
       try { db.logCommand(ctx, 'item', cleanArgs, 'guildrun') } catch {}
       return withSuffix(describeGrCard(card), suffix)
+    }
+  }
+
+  // deterministic poe2 card lookup — same contract as guildrun's: the WHOLE query is a name
+  // ("!b headhunter" on a poe2 stream, "!b stormweaver poe2") → the wiki card answers free,
+  // no AI call. an exact bazaar name still wins; opinions ("is headhunter good") go to the AI.
+  if (poe2Ask && !store.exact(cleanArgs.trim())) {
+    const card = poe2ExactCard(stripPoe2Name(cleanArgs))
+    if (card) {
+      try { db.logCommand(ctx, 'item', cleanArgs, 'poe2') } catch {}
+      return withSuffix(describePoe2Card(card), suffix)
     }
   }
 
