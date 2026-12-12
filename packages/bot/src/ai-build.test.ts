@@ -22,8 +22,12 @@ describe('nowLine — the bot can state the weekday instead of deriving it', () 
     expect(nowLine(new Date(Date.UTC(2026, 11, 31, 0, 0)))).toContain('wednesday 30 dec 2026, 19:00 ET')
   })
 
+  it('says the clock is ET and nobody\'s local time', () => {
+    expect(nowLine()).toContain('say "ET", never UTC, never as a chatter\'s own local time')
+  })
+
   it('stays small enough to never lose its slot in the context budget', () => {
-    expect(nowLine().length).toBeLessThan(220)
+    expect(nowLine().length).toBeLessThan(260)
   })
 })
 

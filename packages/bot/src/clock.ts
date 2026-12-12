@@ -1,4 +1,4 @@
-import { cachedPlace, lookupPlace, type GeoLoc } from './geo'
+import { cachedPlace, lookupPlace, type GeoLoc, type IsPerson } from './geo'
 import { ET_ZONE } from './et'
 import { isDst, isZone, offsetMinutes, utcLabel, wallToInstant, zoneAbbr, zoneParts, type ZoneParts } from './tz'
 
@@ -16,7 +16,17 @@ export interface Instant {
   label: string
   at: number
 }
-export interface ClockOpts {
+/** what the chat around the ask tells the clock — built once per ask (clockCtx in ai-build.ts) */
+export interface ClockCtx {
+  /** the time is on topic (a recent clock ask, or a time in the bot's own recent replies), so "im in berlin" is an answer to that */
+  thread?: boolean
+  /** tells a chatter's handle from a place name */
+  isPerson?: IsPerson
+  asker?: string
+  /** where chatters said they are in the last few minutes, by handle (clockHomes) */
+  homes?: Map<string, string>
+}
+export interface ClockOpts extends ClockCtx {
   now?: number
   /** the ask is about the stream schedule: convert its instants into the named zone */
   schedAsked?: boolean
@@ -28,6 +38,10 @@ export interface ClockOpts {
 
 /** marks the section; ai-verify keys its time check off it */
 export const CLOCK_HEAD = 'Clock (REAL'
+/** marks a Clock line with no time in it: the zone is unknown, so any time in the reply is a guess */
+export const CLOCK_NOTE = '\nClock: '
+/** a time followed by this is stated in ET, the one clock the bot always has */
+export const ET_TAIL = /^\s*\(?\s*(?:ET|EST|EDT|eastern)\b/i
 
 const zone = (name: string, tz: string): Zone => ({ name, tz })
 const ET = zone('ET', ET_ZONE)
@@ -53,6 +67,9 @@ const GROUPS: [string[], Zone[]][] = [
   [['ct', 'cst', 'cdt', 'central', 'central time'], [CT]],
   [['mt', 'mst', 'mdt', 'mountain', 'mountain time'], [MT]],
   [['pt', 'pst', 'pdt', 'pacific', 'pacific time'], [PT]],
+  // city nicknames the geocoder has no entry for
+  [['sf', 'san fran', 'frisco', 'bay area', 'socal', 'norcal', 'west coast'], [PT]],
+  [['nyc', 'east coast'], [ET]],
   [['akst', 'akdt', 'alaska'], [zone('alaska', 'America/Anchorage')]],
   [['hst', 'hawaii'], [zone('hawaii', 'Pacific/Honolulu')]],
   [['ast', 'adt', 'atlantic'], [AT]],
@@ -151,17 +168,37 @@ const PLACE_ASK = String.raw`(?:what\s+time\s+is\s+it|time\s+is\s+it|wh?at'?s\s+
 const CLOCK_ASK = new RegExp(`\\b(?:${PLACE_ASK}|what\\s+time|hours?\\s+(?:ahead|behind)|convert)\\b`, 'i')
 // a place runs to the next preposition/conjunction: "in tokyo for my friend" → "tokyo"
 const PLACE_CAP = String.raw`([^,?!;]+?)(?=\s+(?:in|to|into|for|at|and|or|but|when|if)\s|[,?!;]|$)`
-const ASK_PLACE = new RegExp(`\\b${PLACE_ASK}\\s+(?:right\\s+now\\s+|rn\\s+|now\\s+|currently\\s+)?(?:in|over\\s+in|at|of|for)\\s+${PLACE_CAP}`, 'i')
+const ASK_NOW = String.raw`(?:right\s+now\s+|rn\s+|now\s+|currently\s+)?`
+const ASK_PLACE = new RegExp(`\\b${PLACE_ASK}\\s+${ASK_NOW}(?:in|over\\s+in|at|of)\\s+${PLACE_CAP}`, 'i')
+// "for X" is a place or a person: "what time is it for tokyo" / "what time is it for mellen"
+const ASK_FOR = new RegExp(`\\b${PLACE_ASK}\\s+${ASK_NOW}for\\s+${PLACE_CAP}`, 'i')
 // the whole ask is "time <place>": "time nz", "local time tokyo", "time in gimli"
 const BARE = /^(?:the\s+|current\s+|local\s+)?time\s+(?:(in|at|of)\s+)?([^,?!;]+?)$/i
 // a short follow-up to the bot's last reply: "in cet?", "what's that in bst", "convert to aest"
 const FOLLOW = /^(?:(?:and|ok|okay|so|now|but)\s+)?(?:(?:wh?at'?s|what\s+is)\s+(?:that|it|this)\s+|convert(?:\s+(?:that|it))?\s+|(?:that|it)\s+)?(?:in|to|into|for)\s+(?:the\s+)?([^,?!;]{2,30}?)(?:\s+time)?$/i
 const PREP_ANY = new RegExp(`(?:^|\\s)(?:in|to|into|for)\\s+${PLACE_CAP}`, 'gi')
 const MY_TIME = /\b(?:my|our)\s+(?:local\s+)?(?:time|timezone|time\s+zone|tz)\b/i
+const FOR_ME = new RegExp(`\\b${PLACE_ASK}\\s+${ASK_NOW}(?:for\\s+(?:me|us)|where\\s+i(?:'?m|\\s+am|\\s+live))\\b`, 'i')
+
+// whose time it is, when that is a chatter: live 2026-12-12 "what time is it for mellen?" had
+// the handle geocoded to a village in wisconsin, and the reply handed over the ET clock as
+// mellen's. the name is read raw, before cleanPlace, so "snakeplisken2" and "@mellen" count.
+const NAME = String.raw`(@?\w{2,25})`
+// words that sit where a name would: "what is the time", "the local time zone"
+const NOT_NAME = new Set(['the', 'local', 'current', 'exact', 'real', 'right', 'same', 'which', 'wrong'])
+const WHO_FOR = new RegExp(`\\b${PLACE_ASK}\\s+${ASK_NOW}for\\s+${NAME}(?!\\w)`, 'i')
+const WHO_ZONE = new RegExp(`(?<![\\w@])${NAME}(?:'s)?\\s+(?:local\\s+)?(?:time\\s*zone|tz)\\b`, 'gi')
+const WHO_TIME = new RegExp(`\\bwh?at(?:'?s|\\s+is)\\s+${NAME}(?:'s)?\\s+(?:local\\s+|current\\s+)?time\\b`, 'gi')
+
+// the asker saying where they are, as the answer to a clock exchange: "im san francisco" got
+// "10:54am then, same as toronto" at 7:54am pacific — no shape matched, so no section at all.
+const HOME_TAIL = String.raw`(?:\s+(?:bro|brother|bruh|man|dude|btw|tho|though|lol|lmao|actually|fyi))*`
+const HOME = new RegExp(String.raw`^(?:(?:no|nah|nope|actually|well|but|bro|dude|lol)[,\s]+)*(?:i\s*'?m|i\s+am|we'?re|we\s+are|i\s+live)\s+(?:(?:based|located|living|currently|actually|over|out|up|down)\s+)*(?:(?:in|from|at|near|on)\s+)?(?:the\s+)?([^,?!;]+?)(?=\s+(?:not|and|or|but|so|when|if|which)\s|[,?!;]|${HOME_TAIL}$)`, 'i')
+const THREAD_MS = 10 * 60_000
 
 const FILLER = /\b(?:right\s+now|at\s+the\s+moment|currently|rn|now|today|tonight|atm|pls|plz|please|exactly|again|local\s+time|time\s*zone|time)\b/gi
 // words that make the capture a sentence rather than a place
-const STOP = new Set(('to for in at on from by is are was were be of left until till since out zone travel machine my your his her our their its it this that these those me you we he she they them him us and or but with when what who how why if so a an any some '
+const STOP = new Set(('to for in at on from by is are was were be of left until till since out zone travel machine my your his her our their its it this that these those me you we he she they them him us and or but with when what who how why if so a an any some not no yes sure '
   + 'chat here there game games bazaar stream streams twitch kripp bot vod run item items day night morning evening afternoon week weekend '
   + 'minute minutes min mins hour hours second seconds sec moment year years life lol lmao bro').split(' '))
 
@@ -184,28 +221,93 @@ function cleanPlace(raw: string): string | null {
   return s
 }
 
-/**
- * the place to geocode, when the ask names one the alias table doesn't know. `major` = the
- * form is loose ("time X", "in X?") so only a real city or country counts — "time for bed"
- * must not find a village called Bed. `loose` = a schedule ask, where "in X" means a zone.
- */
-export function placeCandidate(query: string, loose = false): { place: string; major: boolean } | null {
-  const q = norm(query)
-  const bare = BARE.exec(q)
-  // "time in X" names a place outright; bare "time X" could be "time bed"
-  const tries: [string | undefined, boolean][] = [[ASK_PLACE.exec(q)?.[1], false], [bare?.[2], !bare?.[1]]]
-  if (loose || FOLLOW.test(q) || parseClockTimes(q).length) for (const m of q.matchAll(PREP_ANY)) tries.push([m[1], true])
-  for (const [raw, major] of tries) {
-    if (!raw || zoneHits(raw).length) continue
-    const place = cleanPlace(raw)
-    if (place) return { place, major }
+/** the chatter whose time is asked for, when the ask names one and not a place */
+function personAsked(q: string, cx: ClockCtx): string | null {
+  const is = (raw: string | undefined): string | null => {
+    if (!raw) return null
+    const tagged = raw.startsWith('@')
+    const name = raw.replace(/^@/, '').toLowerCase()
+    // "mellens timezone": the handle with or without the possessive s
+    for (const n of tagged || !name.endsWith('s') ? [name] : [name, name.slice(0, -1)]) {
+      if (!STOP.has(n) && !ALIAS.has(n) && !NOT_NAME.has(n) && cx.isPerson?.(n, tagged)) return n
+    }
+    return null
+  }
+  const named = is(WHO_FOR.exec(q)?.[1])
+  if (named) return named
+  for (const re of [WHO_ZONE, WHO_TIME]) for (const m of q.matchAll(re)) {
+    const who = is(m[1])
+    if (who) return who
   }
   return null
 }
 
+/** where the asker says they are ("im in berlin", or just "berlin") — only read inside a clock thread */
+function homeText(q: string): string | null {
+  return HOME.exec(q)?.[1] ?? (q.split(' ').length <= 3 ? q : null)
+}
+const zoneKey = (raw: string) => raw.toLowerCase().replace(FILLER, ' ').replace(/\s+/g, ' ').trim().replace(/^the\s+/, '')
+
+/**
+ * where each chatter said they are ("im in berlin"), newest line winning. read from the chat
+ * buffer only, so it lasts as long as the conversation does and nothing is stored: after
+ * "im san francisco", "what time is it for mellen" has an answer.
+ */
+export function clockHomes(lines: { user: string; text: string; ts: number }[], now = Date.now()): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const m of lines) {
+    if (now - m.ts >= THREAD_MS) continue
+    // the line as typed to the bot: "!b im in sf", "@bazaarinfo im in sf"
+    const said = HOME.exec(norm(m.text.replace(/^\s*(?:![\w-]+|@\w+)[,:]?\s+/, '')))?.[1]
+    if (said && (ALIAS.has(zoneKey(said)) || cleanPlace(said))) out.set(m.user.toLowerCase(), said)
+  }
+  return out
+}
+
+/** "in my time", "what time is it for me": the asker means their own zone */
+const ownZone = (q: string) => MY_TIME.test(q) || FOR_ME.test(q)
+
+/** the place a chatter gave earlier, for an ask that names none: theirs ("for mellen") or the asker's own */
+function carriedHome(q: string, cx: ClockCtx): { who: string | null; text: string } | null {
+  const who = personAsked(q, cx)
+  if (!who && !(CLOCK_ASK.test(q) || ownZone(q))) return null
+  const text = cx.homes?.get(who ?? cx.asker?.toLowerCase() ?? '')
+  return text ? { who, text } : null
+}
+
+/** someone asked the time in the last few minutes */
+export function clockThread(lines: { text: string; ts: number }[], now = Date.now()): boolean {
+  return lines.some((m) => now - m.ts < THREAD_MS && (CLOCK_ASK.test(m.text) || ZONE_TIME.test(m.text)))
+}
+
+/**
+ * the place to geocode, when the ask names one the alias table doesn't know. `major` = the
+ * form is loose ("time X", "in X?", "im X") so only a real city or country counts — "time for
+ * bed" must not find a village called Bed — and a chatter's handle is skipped outright, it is
+ * never sent to the geocoder. `loose` = a schedule ask, where "in X" means a zone.
+ */
+export function placeCandidate(query: string, loose = false, cx: ClockCtx = {}): { place: string; major: boolean } | null {
+  const q = norm(query)
+  const bare = BARE.exec(q)
+  // "time in X" names a place outright; bare "time X" could be "time bed"
+  const tries: [string | undefined | null, boolean][] = [[ASK_PLACE.exec(q)?.[1], false], [ASK_FOR.exec(q)?.[1], true], [bare?.[2], !bare?.[1]]]
+  if (loose || FOLLOW.test(q) || parseClockTimes(q).length) for (const m of q.matchAll(PREP_ANY)) tries.push([m[1], true])
+  if (cx.thread) tries.push([homeText(q), true])
+  for (const [raw, major] of tries) {
+    if (!raw || zoneHits(raw).length) continue
+    const place = cleanPlace(raw)
+    if (!place || (major && !place.includes(' ') && cx.isPerson?.(place, false))) continue
+    return { place, major }
+  }
+  // the ask names no place or zone of its own, or says "my time": fall back to where they said they are
+  const carried = zoneHits(q).length && !ownZone(q) ? null : carriedHome(q, cx)
+  const place = carried && !zoneHits(carried.text).length ? cleanPlace(carried.text) : null
+  return place && !cx.isPerson?.(place, false) ? { place, major: true } : null
+}
+
 /** awaited before the context build. geocodes the named place (24h cache in geo.ts). never throws. */
-export async function refreshClockIfNeeded(query: string, schedAsked = false): Promise<void> {
-  const c = placeCandidate(query, schedAsked)
+export async function refreshClockIfNeeded(query: string, schedAsked = false, cx: ClockCtx = {}): Promise<void> {
+  const c = placeCandidate(query, schedAsked, cx)
   if (c) await lookupPlace(c.place)
 }
 
@@ -281,18 +383,29 @@ export function getClockLine(query: string, o: ClockOpts = {}): string {
   const now = o.now ?? Date.now()
   const hits = zoneHits(q)
   const times = parseClockTimes(q).slice(0, 2)
-  const cand = placeCandidate(q, o.schedAsked)
-  const followUp = FOLLOW.test(q)
+  const cand = placeCandidate(q, o.schedAsked, o)
+  const who = personAsked(q, o)
+  const explicit = CLOCK_ASK.test(q) || BARE.test(q) || ZONE_TIME.test(q)
+  const asked = FOLLOW.test(q)
+  // they said where they are, not asked anything: a zone the table knows or a place worth a lookup
+  const at = o.thread && !explicit && !asked ? homeText(q) : null
+  const home = at !== null && (ALIAS.has(zoneKey(at)) || (cand !== null && cand.place === cleanPlace(at)))
+  const followUp = asked || home
+  // no place in the ask itself, but they said where they are a moment ago
+  const carried = at === null && (!hits.length || ownZone(q)) ? carriedHome(q, o) : null
+  const carriedZones = carried && cand === null ? ALIAS.get(zoneKey(carried.text)) : undefined
+  const viaCarry = !!carried && (cand === null ? !!carriedZones : cand.place === cleanPlace(carried.text))
   const instants = o.instants ?? []
   const said = followUp && o.said
-    ? parseClockTimes(o.said).filter((t) => /^\s*\(?\s*(?:ET|EST|EDT|eastern)\b/i.test(o.said!.slice(t.end))).slice(0, 2)
+    ? parseClockTimes(o.said).filter((t) => ET_TAIL.test(o.said!.slice(t.end))).slice(0, 2)
     : []
-  const explicit = CLOCK_ASK.test(q) || BARE.test(q) || ZONE_TIME.test(q)
   const schedZone = !!o.schedAsked && instants.length > 0 && (ZONE_REF.test(q) || cand !== null)
   const fire = explicit
     || (times.length > 0 && (hits.length > 0 || cand !== null))
     || schedZone
     || (followUp && (instants.length > 0 || said.length > 0))
+    || home
+    || who !== null
   if (!fire) return ''
 
   const zones: Zone[] = []
@@ -304,10 +417,14 @@ export function getClockLine(query: string, o: ClockOpts = {}): string {
     if (h.zones.length) h.zones.forEach(add)
     else several.push(h.key)
   }
+  carriedZones?.forEach(add)
   let note = ''
   if (cand) {
     const loc = cachedPlace(cand.place)
-    if (loc === undefined) note = `the place lookup for "${cand.place}" is down right now: say so, never work the time out yourself`
+    if (loc === undefined) {
+      // "im tired" in a clock thread is a guess at a place: a dead lookup is not worth reporting
+      if (!home && !viaCarry) note = `the place lookup for "${cand.place}" is down right now: say so, never work the time out yourself`
+    }
     else if (loc === null) {
       if (!cand.major) note = `no place called "${cand.place}" was found: say so and ask for a city, never guess a time`
     } else if (cand.major && !isMajor(loc)) {
@@ -318,8 +435,9 @@ export function getClockLine(query: string, o: ClockOpts = {}): string {
   for (const k of several) note ||= `${k} spans several time zones: ask which city, never guess a time`
 
   if (!zones.length) {
-    if (note) return `\nClock: ${note}.`
-    if (MY_TIME.test(q)) return `\nClock: the asker wants a time in their own zone but didn't say which: ask their city or time zone, never guess one.`
+    if (note) return `${CLOCK_NOTE}${note}.`
+    if (who) return `${CLOCK_NOTE}${who} is a chatter and nobody has said where they are: say you don't know their time zone and ask their city, never give the ET time as theirs.`
+    if (ownZone(q)) return `${CLOCK_NOTE}the asker wants a time in their own zone but didn't say which: ask their city or time zone, never guess one.`
     return ''
   }
 
@@ -342,6 +460,9 @@ export function getClockLine(query: string, o: ClockOpts = {}): string {
   }
   // "kripp said 8pm est" names a time and a zone but asks nothing — no section at all
   if (!parts.length && !explicit && !schedZone && !followUp) return ''
-  if (!parts.length || (explicit && !times.length)) parts.unshift(zones.map((z) => nowIn(z, now, zones.length === 1)).join('; '))
-  return `\n${CLOCK_HEAD}, computed from the system clock — ${EXPLICIT_HINT}): ${parts.join('. ')}.${note ? ` also: ${note}.` : ''}`
+  if (!parts.length || home || (explicit && !times.length)) parts.unshift(zones.map((z) => nowIn(z, now, zones.length === 1)).join('; '))
+  const tail = home
+    ? ` [USER] just said that's where they are: if the thread is about the time for them, this is their local time, otherwise ignore it.`
+    : viaCarry ? ` ${carried!.who ?? '[USER]'} said in chat that's where they are, so this is their local time.` : ''
+  return `\n${CLOCK_HEAD}, computed from the system clock — ${EXPLICIT_HINT}): ${parts.join('. ')}.${note ? ` also: ${note}.` : ''}${tail}`
 }

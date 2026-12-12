@@ -24,6 +24,9 @@ export interface GeoLoc {
   feature?: string
 }
 
+/** an active chatter's handle (`tagged` = written with an @). a handle is a person: it is never geocoded */
+export type IsPerson = (name: string, tagged: boolean) => boolean
+
 async function geocode(place: string): Promise<GeoLoc | null> {
   const url = `${GEO_API}?name=${encodeURIComponent(place)}&count=1&language=en&format=json`
   const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })

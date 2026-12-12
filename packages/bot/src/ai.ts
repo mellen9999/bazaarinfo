@@ -28,7 +28,8 @@ import { matchingDirectives } from './directives'
 import { isEnglishOnly, looksNonEnglish, ENGLISH_ONLY_RETRY } from './english-only'
 import { isWorldCupQuery, refreshWorldCupIfNeeded } from './worldcup'
 import { isWeatherQuery, refreshWeatherIfNeeded } from './weather'
-import { refreshClockIfNeeded } from './clock'
+import { CLOCK_HEAD, refreshClockIfNeeded } from './clock'
+import { clockCtx } from './ai-build'
 import { isHsRatingQuery, refreshHsIfNeeded } from './hs'
 import { isHsCardQuery, isHearthstoneCategory, refreshHsCardsIfNeeded } from './hs-cards'
 import { isGrQuery, isGuildrunCategory, refreshGuildrunIfNeeded } from './guildrun'
@@ -286,11 +287,12 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
 
   // weather queries: geocode + fetch live conditions BEFORE building context, same
   // contract as world cup — TTL-gated no-op when fresh; fail-soft, never throws.
-  if (isWeatherQuery(query)) await refreshWeatherIfNeeded(query)
+  const cx = clockCtx(ctx)
+  if (isWeatherQuery(query)) await refreshWeatherIfNeeded(query, cx.isPerson)
 
   // a place named in a time ask: geocode it (24h cache) so the Clock section can state its
   // local time. no-op unless the ask names one the zone table doesn't know. never throws.
-  await refreshClockIfNeeded(query, isScheduleQuery(query))
+  await refreshClockIfNeeded(query, isScheduleQuery(query), cx)
 
   // BG leaderboard: deliberately NOT awaited — a full sweep is ~70 requests, so this turn
   // answers from the cached board (refreshed at most every 6h) while a stale one reloads
@@ -779,15 +781,20 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         }
       }
       // a time of day the Clock section doesn't contain is the model's own timezone math —
-      // the exact failure the section exists to stop. one retry names it; a second miss
-      // ships (the check can't prove a time wrong, only unsourced) and is logged.
-      const wrongTimes = findWrongClockTimes(result.text, userMessage)
+      // the exact failure the section exists to stop. same for any untagged time when the
+      // Clock line says the zone is unknown: that is the ET clock handed over as theirs. one
+      // retry names it; a second miss ships (the check can't prove a time wrong, only
+      // unsourced) and is logged.
+      const wrongTimes = findWrongClockTimes(result.text, userMessage, query)
       if (wrongTimes.length > 0) {
+        const fix = userMessage.includes(CLOCK_HEAD)
+          ? `which is not a time the Clock section gives. ${RETRY_TAIL}State the time exactly as the Clock section has it.`
+          : `but the Clock line gives you no time for them. ${RETRY_TAIL}Do what the Clock line says instead of stating a time.`
         if (!clockRetried && attempt < MAX_RETRIES - 1) {
           clockRetried = true
           log(`ai: time ${wrongTimes.join('/')} not in the Clock section, retrying (attempt ${attempt + 1})`)
           messages.push({ role: 'assistant', content: replyText })
-          messages.push({ role: 'user', content: `You wrote ${wrongTimes.join(' and ')}, which is not a time the Clock section gives. ${RETRY_TAIL}State the time exactly as the Clock section has it.` })
+          messages.push({ role: 'user', content: `You wrote ${wrongTimes.join(' and ')}, ${fix}` })
           continue
         }
         log(`ai: time ${wrongTimes.join('/')} still not in the Clock section after retry, shipping`)

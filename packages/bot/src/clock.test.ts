@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { getClockLine, parseClockTimes, placeCandidate } from './clock'
+import { clockHomes, clockThread, getClockLine, parseClockTimes, placeCandidate } from './clock'
 import { __setPlaceForTest, type GeoLoc } from './geo'
 import { isDst, offsetMinutes, utcLabel, wallToInstant, zoneAbbr, zoneParts } from './tz'
 
@@ -145,6 +145,147 @@ describe('stays silent when the ask is not about the clock', () => {
 
   it('asks for the zone when they say "my time" without one', () => {
     expect(at('what time is it in my time zone')).toContain("didn't say which: ask their city or time zone")
+  })
+})
+
+// the live failure: 2026-12-12 15:54:52 UTC = sat 10:54 EST = 7:54 PST. "what time is it for
+// mellen?" geocoded the handle to a village and got the ET clock; "im san francisco" got no
+// section at all and "10:54am then, same as toronto".
+describe('whose time it is, and where they said they are', () => {
+  const LIVE = Date.UTC(2026, 11, 12, 15, 54, 52)
+  const chatters = new Set(['mellen', 'dongblob', 'snakeplisken2', 'paris'])
+  const isPerson = (n: string, tagged: boolean) => tagged || chatters.has(n)
+  const live = (q: string, o: Parameters<typeof getClockLine>[1] = {}) => getClockLine(q, { now: LIVE, isPerson, ...o })
+  const SF = place('San Francisco', 'America/Los_Angeles', { region: 'California', country: 'US', population: 808_000, feature: 'PPLA2' })
+
+  it.each([
+    ['what time is it for mellen?', 'mellen'], ['whats the time for @lurker', 'lurker'], ['what time is it for snakeplisken2', 'snakeplisken2'],
+    ['mellens timezone?', 'mellen'], ["whats mellen's time", 'mellen'], ["what is dongblob's time zone", 'dongblob'], ['is it morning for mellen', 'mellen'],
+  ])('%s → a chatter with no known zone, never a place', (q, who) => {
+    const l = live(q)
+    expect(l).toStartWith('\nClock: ')
+    expect(l).toContain(`${who} is a chatter and nobody has said where they are`)
+    expect(l).toContain('never give the ET time as theirs')
+    expect(placeCandidate(q, false, { isPerson })).toBeNull() // nothing reaches the geocoder
+  })
+
+  it('a handle is never a place candidate in a loose form', () => {
+    expect(placeCandidate('time mellen', false, { isPerson })).toBeNull()
+    expect(placeCandidate('im mellen', false, { isPerson, thread: true })).toBeNull()
+    expect(placeCandidate('time mellen')).toEqual({ place: 'mellen', major: true })
+  })
+
+  it('"for X" still finds a real city, and never a village', () => {
+    __setPlaceForTest('tokyo', place('Tokyo', 'Asia/Tokyo', { region: 'Tokyo', country: 'JP' }))
+    expect(live('what time is it for tokyo')).toContain('now in Tokyo, JP: sunday 13 dec 12:54am (00:54)')
+    __setPlaceForTest('bob', place('Bob', 'America/Chicago', { population: 700, feature: 'PPL' }))
+    expect(live('what time is it for bob')).toBe('')
+  })
+
+  it('"in X" is always a place, even when a chatter has that name', () => {
+    __setPlaceForTest('paris', place('Paris', 'Europe/Paris', { region: 'Île-de-France', country: 'FR' }))
+    expect(live('what time is it in paris')).toContain('now in Paris, Île-de-France, FR: saturday 12 dec 4:54pm (16:54)')
+    expect(live('time in paris')).toContain('now in Paris')
+    expect(live('what time is it for paris')).toContain('paris is a chatter')
+  })
+
+  it('asks for the zone when they ask for their own time', () => {
+    expect(live('what time is it for me')).toContain("didn't say which: ask their city or time zone")
+    expect(live('what time is it where i am')).toContain("didn't say which")
+    expect(live('time for me to sleep')).toBe('')
+  })
+
+  describe('a place named in reply to a clock ask', () => {
+    it.each([
+      'im san francisco', 'im in san francisco', "i'm in san francisco bro", 'san francisco', 'no im in san francisco, not toronto', 'I live in San Francisco',
+    ])('%s → their own local time', (q) => {
+      __setPlaceForTest('san francisco', SF)
+      const l = live(q, { thread: true })
+      expect(l).toContain('now in San Francisco, California, US: saturday 12 dec 7:54am (07:54), PST UTC-8, 3h behind ET')
+      expect(l).toContain("[USER] just said that's where they are")
+      expect(live(q)).toBe('') // no clock ask nearby: a place in a sentence is just a sentence
+    })
+
+    it.each(['im pst', 'pst', 'i live in sf', 'im on the west coast', 'im in the bay area rn'])('%s → the zone table, no lookup', (q) => {
+      expect(live(q, { thread: true })).toContain('now in PT: saturday 12 dec 7:54am (07:54), PST UTC-8, 3h behind ET')
+      expect(placeCandidate(q, false, { thread: true })).toBeNull()
+      expect(live(q)).toBe('')
+    })
+
+    it('also restates the ET time the bot just gave', () => {
+      __setPlaceForTest('san francisco', SF)
+      const l = live('im san francisco', { thread: true, said: '10:54am ET, don blob.' })
+      expect(l).toContain('now in San Francisco')
+      expect(l).toContain('10:54am ET (from your last reply) = 7:54am (07:54) PST in San Francisco, California, US, same day')
+    })
+
+    it.each(['im tired', 'im dead lol', 'lol', 'im not sure', 'true', 'its 7:55am brother', 'im mellen', 'kripp'])('%s → not a place, stays silent', (q) => {
+      __setPlaceForTest('tired', place('Tired', 'Europe/Berlin', { population: 300, feature: 'PPL' }))
+      expect(live(q, { thread: true })).toBe('')
+    })
+
+    it('a clock ask inside the thread is still an ask, not a location', () => {
+      expect(live('time nz', { thread: true })).not.toContain('just said')
+      expect(live('in cet?', { thread: true })).toBe('')
+    })
+  })
+
+  describe('the city they gave stays known for the conversation', () => {
+    const homes = new Map([['mellen', 'san francisco'], ['dongblob', 'pst'], ['wollip', 'tired']])
+
+    it('a later ask for that chatter gets their time, not "nobody has said"', () => {
+      __setPlaceForTest('san francisco', SF)
+      const l = live('what time is it for mellen?', { homes })
+      expect(l).toContain('now in San Francisco, California, US: saturday 12 dec 7:54am (07:54), PST UTC-8, 3h behind ET')
+      expect(l).toContain("mellen said in chat that's where they are")
+      expect(l).not.toContain('nobody has said')
+      expect(placeCandidate('what time is it for mellen?', false, { isPerson, homes })).toEqual({ place: 'san francisco', major: true })
+      expect(live("whats dongblob's time zone", { homes })).toContain('now in PT: saturday 12 dec 7:54am (07:54)')
+    })
+
+    it('their own plain time ask gets it too', () => {
+      __setPlaceForTest('san francisco', SF)
+      const l = live('what time is it', { homes, asker: 'Mellen' })
+      expect(l).toContain('now in San Francisco')
+      expect(l).toContain("[USER] said in chat that's where they are")
+      expect(live('what time is it for me', { homes, asker: 'dongblob' })).toContain('now in PT')
+      expect(live('whats 8pm est in my time', { homes, asker: 'dongblob' })).toContain('8pm ET = 5pm (17:00) PST in PT, same day')
+    })
+
+    it('a place or zone in the ask itself wins, and other asks stay silent', () => {
+      __setPlaceForTest('san francisco', SF)
+      __setPlaceForTest('tokyo', place('Tokyo', 'Asia/Tokyo', { region: 'Tokyo', country: 'JP' }))
+      for (const q of ['what time is it in tokyo', 'time nz', 'what time is it in cet']) {
+        const l = live(q, { homes, asker: 'mellen' })
+        expect(l).not.toContain('San Francisco')
+        expect(l).not.toContain('said in chat')
+      }
+      expect(live('best build for vanessa', { homes, asker: 'mellen' })).toBe('')
+      expect(live('what time is it', { homes, asker: 'nobody' })).toBe('')
+    })
+
+    it('a "place" that was never one changes nothing', () => {
+      __setPlaceForTest('tired', place('Tired', 'Europe/Berlin', { population: 300, feature: 'PPL' }))
+      expect(live('what time is it', { homes, asker: 'wollip' })).toBe('')
+    })
+
+    it('clockHomes reads "im in X" off the recent lines, newest winning', () => {
+      const line = (user: string, text: string, ago = 5_000) => ({ user, text, ts: LIVE - ago })
+      const m = clockHomes([
+        line('Mellen', '!b im toronto', 90_000), line('mellen', '!b no im san francisco, not toronto'), line('dongblob', '@bazaarinfo i live in sf'),
+        line('wollip', 'im not sure lol'), line('tea', 'first time in chat'), line('old', 'im in berlin', 11 * 60_000),
+      ], LIVE)
+      expect([...m]).toEqual([['mellen', 'san francisco'], ['dongblob', 'sf']])
+    })
+  })
+
+  it('clockThread: a recent clock ask opens it, an old one or small talk does not', () => {
+    const line = (text: string, ago: number) => ({ text, ts: LIVE - ago })
+    expect(clockThread([line('!b what time is it for mellen?', 18_000)], LIVE)).toBe(true)
+    expect(clockThread([line('whats that in nz time', 60_000)], LIVE)).toBe(true)
+    expect(clockThread([line('!b what time is it in toronto ?', 11 * 60_000)], LIVE)).toBe(false)
+    expect(clockThread([line('first time in chat', 5_000), line('im san francisco', 1_000)], LIVE)).toBe(false)
+    expect(clockThread([], LIVE)).toBe(false)
   })
 })
 

@@ -13,7 +13,7 @@ import { getGrNewsLine } from './guildrun-news'
 import { isPoe2Query, isPoe2Category, poe2Context } from './poe2'
 import { getGameDossierLine, isUngroundedGame, canonicalGameName } from './game-dossier'
 import { getWeatherLine } from './weather'
-import { getClockLine, type Instant } from './clock'
+import { clockHomes, clockThread, getClockLine, parseClockTimes, type ClockCtx, type Instant } from './clock'
 import { getShirtLine } from './shirt'
 import { META_QUERY_RE } from './intents'
 import { isPastaRecall } from './pasta'
@@ -72,7 +72,30 @@ export function nowLine(at: Date = new Date()): string {
   const hh = String(p.hour).padStart(2, '0')
   const mm = String(p.minute).padStart(2, '0')
   const stamp = `${WEEKDAYS[p.weekday]} ${p.day} ${MONTHS[p.month]} ${p.year}, ${hh}:${mm} ET`
-  return `\nRight now: ${stamp}. day/date/time/"what day is it" asks: answer straight from this line. never guess a weekday, never dodge to a schedule or a calendar app. state times in ET, never UTC.\n`
+  return `\nRight now: ${stamp}. day/date/time/"what day is it" asks: answer straight from this line. never guess a weekday, never dodge to a schedule or a calendar app. times are ET: say "ET", never UTC, never as a chatter's own local time.\n`
+}
+
+/** what the chat around an ask tells the clock: is the time on topic, and which words are chatters */
+export function clockCtx(ctx: { user: string; channel: string }): ClockCtx {
+  const asker = ctx.user.toLowerCase()
+  const bot = (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()
+  const recent = getRecent(ctx.channel, 25)
+  const chatted = new Map<string, boolean>()
+  // the model is shown its last 8 replies however old they are: a time in one of them keeps the
+  // clock on topic for it long after the ask has left the chat window (a quiet pre-stream chat)
+  const saidTime = getChannelRecentResponses(ctx.channel).slice(-8).some((r) => parseClockTimes(r).length > 0)
+  return {
+    thread: saidTime || clockThread(recent),
+    homes: clockHomes(recent),
+    asker,
+    // one ask checks the same name a few times over: look each up once
+    isPerson: (name, tagged) => {
+      if (name === bot) return false
+      if (tagged || name === asker) return true
+      if (!chatted.has(name)) chatted.set(name, db.userChattedSince(name, ctx.channel))
+      return chatted.get(name)!
+    },
+  }
 }
 
 // the stream's ET instants, for the Clock section to restate in the asker's zone: the live
@@ -503,11 +526,13 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   // live local weather — real Open-Meteo data, injected only on weather-shaped queries
   // (fail-soft: honest "lookup down / place not found / which city?" lines on partial
   // failure, '' otherwise — nothing to hallucinate from). refreshed in doAiCall.
-  const weatherLine = getWeatherLine(query)
+  const cx = clockCtx(ctx)
+  const weatherLine = getWeatherLine(query, Date.now(), cx.isPerson)
 
   // the time somewhere else, or one of our ET times in their zone — computed, never the
   // model's own arithmetic off the ET clock line. geocode warmed in doAiCall.
   const clockLine = getClockLine(query, {
+    ...cx,
     schedAsked: askedSchedule,
     instants: clockInstants(schedTarget, sched, isPastStreamQuery(query)),
     said: ownLines.at(-1)?.text,

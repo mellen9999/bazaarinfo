@@ -37,6 +37,15 @@ describe('isWeatherQuery', () => {
 })
 
 describe('extractLocation', () => {
+  test('a chatter is not a place: "weather for mellen" never reaches the geocoder', () => {
+    const isPerson = (n: string) => n === 'mellen' || n === 'paris'
+    expect(extractLocation('weather for mellen', isPerson)).toBeNull()
+    expect(extractLocation('weather mellen', isPerson)).toBeNull()
+    expect(extractLocation('weather for tokyo', isPerson)).toBe('tokyo')
+    expect(extractLocation('weather in paris', isPerson)).toBe('paris') // "in" is always a place
+    expect(extractLocation('weather for mellen')).toBe('mellen') // nobody by that name in chat
+  })
+
   test('pulls the place, strips filler and unit noise', () => {
     expect(extractLocation('whats the temperature in Winnipeg right now, share in both C and F and include the humidex')).toBe('Winnipeg')
     expect(extractLocation('forecast for tomorrow in toronto')).toBe('toronto')

@@ -199,6 +199,23 @@ describe('findWrongClockTimes — a time the Clock section never gave is the mod
   })
 })
 
+describe('findWrongClockTimes — a Clock note means the zone is unknown, so only the ET clock is sourced', () => {
+  const ASK = 'what time is it for mellen?'
+  const ctx = `Right now: saturday 12 dec 2026, 10:54 ET.\nClock: mellen is a chatter and nobody has said where they are: say you don't know their time zone and ask their city, never give the ET time as theirs.\n[USER]: ${ASK}`
+
+  it('catches the live failure: the ET clock handed over as theirs', () => {
+    expect(findWrongClockTimes('10:54am, don blob.', ctx, ASK)).toEqual(['10:54am'])
+    expect(findWrongClockTimes("it's 7:54am for mellen", ctx, ASK)).toEqual(['7:54am'])
+  })
+
+  it('passes a time tagged ET, a time the asker typed, and a reply with no time', () => {
+    expect(findWrongClockTimes('10:54am ET here, no idea where mellen is', ctx, ASK)).toEqual([])
+    expect(findWrongClockTimes('10:54 (eastern), what city is mellen in?', ctx, ASK)).toEqual([])
+    expect(findWrongClockTimes('no idea where mellen is, what city?', ctx, ASK)).toEqual([])
+    expect(findWrongClockTimes('8pm where? what zone are you in', ctx, "what's 8pm in my time")).toEqual([])
+  })
+})
+
 describe('findUngroundedStats with poe2 vocabulary', () => {
   const card = 'PoE2 data: Headhunter — poe2 unique, Belt (Heavy Belt), req lvl 50. +(40-60) to maximum Life; +(10-20) to Strength; When you kill a Rare monster, you gain its Modifiers for 60 seconds'
   it('passes a reply built from the card', () => {

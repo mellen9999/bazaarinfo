@@ -11,7 +11,7 @@
 // would put an API round-trip in front of every reply, which the freshness gate then drops.
 // so: check what is checkable, in microseconds, and leave the rest to the prompt.
 
-import { CLOCK_HEAD, parseClockTimes } from './clock'
+import { CLOCK_HEAD, CLOCK_NOTE, ET_TAIL, parseClockTimes } from './clock'
 import { STAT_WORDS } from './stat-words'
 
 // a number is only a claim when it sits against a stat word. "season 2", "$20", "day 5 of
@@ -160,15 +160,21 @@ export function monotonyStreak(recent: string[]): number {
  * section was injected. every time it states is computed, so a reply time with no source is
  * the model doing timezone math again. lenient on purpose: anything near ANY context time
  * passes (15 min, an hour for a bare "2pm"), so a rounded or relayed time never retries.
+ *
+ * a Clock note (no section) means the zone asked about is unknown, and the only clock in the
+ * context is ET. live 2026-12-12 "what time is it for mellen?" got "10:54am" — the ET clock,
+ * three hours off. there a time passes only when it is tagged ET or the asker typed it.
  */
-export function findWrongClockTimes(reply: string, context: string): string[] {
-  if (!context.includes(CLOCK_HEAD)) return []
-  const known = parseClockTimes(context).flatMap((t) => t.mins)
+export function findWrongClockTimes(reply: string, context: string, query = ''): string[] {
+  const noted = !context.includes(CLOCK_HEAD) && context.includes(CLOCK_NOTE)
+  if (!noted && !context.includes(CLOCK_HEAD)) return []
+  const known = parseClockTimes(noted ? query : context).flatMap((t) => t.mins)
   const near = (a: number, b: number, tol: number) => {
     const d = Math.abs(a - b) % 1440
     return Math.min(d, 1440 - d) <= tol
   }
   return parseClockTimes(reply)
+    .filter((t) => !(noted && ET_TAIL.test(reply.slice(t.end))))
     .filter((t) => !t.mins.some((m) => known.some((k) => near(m, k, t.hourOnly ? 60 : 15))))
     .map((t) => t.raw.trim())
 }

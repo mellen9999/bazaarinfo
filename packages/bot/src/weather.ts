@@ -1,5 +1,5 @@
 import { log } from './log'
-import { lookupPlace, type GeoLoc } from './geo'
+import { lookupPlace, type GeoLoc, type IsPerson } from './geo'
 
 export type { GeoLoc }
 
@@ -63,15 +63,18 @@ function clean(raw: string): string | null {
 
 // pull a place name out of a natural-language weather ask. returns null when nothing
 // place-shaped survives cleanup — callers treat that as "no city given".
-export function extractLocation(query: string): string | null {
-  const re = /(?:^|[\s,])(?:in|for|near|at|around)\s+([^,?.!;\n]+)/gi
+// "weather for mellen" / "weather mellen" names a chatter: skipped, a handle is never sent to
+// the geocoder. "in X" is always a place — a chatter called paris must not break "weather in paris".
+export function extractLocation(query: string, isPerson?: IsPerson): string | null {
+  const re = /(?:^|[\s,])(in|for|near|at|around)\s+([^,?.!;\n]+)/gi
+  const person = (name: string) => !name.includes(' ') && !!isPerson?.(name.toLowerCase(), false)
   for (const m of query.matchAll(re)) {
-    const cleaned = clean(m[1])
-    if (cleaned) return cleaned
+    const cleaned = clean(m[2])
+    if (cleaned && !(m[1].toLowerCase() === 'for' && person(cleaned))) return cleaned
   }
   for (const m of query.matchAll(BARE_RE)) {
     const cleaned = clean(m[1])
-    if (cleaned) return cleaned
+    if (cleaned && !person(cleaned)) return cleaned
   }
   return null
 }
@@ -219,8 +222,8 @@ const inflight = new Map<string, Promise<void>>()
 // awaited in doAiCall before context build, like refreshWorldCupIfNeeded. geocodes the
 // place (24h cache, misses negative-cached) then fetches conditions (10min TTL).
 // concurrent callers for the same place share one request. never throws.
-export async function refreshWeatherIfNeeded(query: string): Promise<void> {
-  const place = extractLocation(query)
+export async function refreshWeatherIfNeeded(query: string, isPerson?: IsPerson): Promise<void> {
+  const place = extractLocation(query, isPerson)
   if (!place) return
   const key = normKey(place)
   const hit = cache.get(key)
@@ -269,9 +272,9 @@ function dayStr(label: string, d: WxDay): string {
 // the injected context section — '' unless the query is weather-shaped. instructive
 // fallback lines (no city / unknown place / fetch down) keep the bot honest and engaged
 // instead of deflecting or inventing a forecast.
-export function getWeatherLine(query: string, now = Date.now()): string {
+export function getWeatherLine(query: string, now = Date.now(), isPerson?: IsPerson): string {
   const strong = STRONG_RE.test(query)
-  const place = extractLocation(query)
+  const place = extractLocation(query, isPerson)
   if (!strong && !(place && WEAK_RE.test(query))) return ''
   if (!place) {
     return `\nUser asked about real-world weather but named no city. You DO have live weather data — ask which city they mean, don't deflect.`
