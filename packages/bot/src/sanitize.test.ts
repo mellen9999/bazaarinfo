@@ -315,6 +315,18 @@ describe('sanitize', () => {
     expect(sanitize('she clears the board fast').text).toBe('she clears the board fast')
   })
 
+  // --- DRAFT_LEAK: the model's drafting voice shipped as the reply (live 2026-12-11) ---
+  it('rejects a reply that is the draft, not the answer', () => {
+    expect(sanitize('Got enough - dongblob meant "OD", which is Valve\'s actual confirmed Half-Life 3 title. a mod, light one-liner reply: it\'s Half-Life: Alyx 2? no - OD\'s the real one').text).toBe('')
+    expect(sanitize('got enough. kojima\'s OD is the one they mean').text).toBe('')
+    expect(sanitize('short one-liner reply: kanpai').text).toBe('')
+  })
+
+  it('keeps a real answer that starts the same way', () => {
+    expect(sanitize('got enough gold for that if you sell the cutlass').text).not.toBe('')
+    expect(sanitize('that one-liner was his best all stream').text).not.toBe('')
+  })
+
   // --- COT_LEAK new patterns ---
   it('rejects "process every message" architecture leak', () => {
     expect(sanitize('i actually process every message in the channel').text).toBe('')
