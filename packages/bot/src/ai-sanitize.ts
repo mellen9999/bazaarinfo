@@ -61,6 +61,11 @@ export const ASK_COUNT_LEAK = new RegExp(
   `|\\b\\d+\\s+years?\\s+on\\s+twitch\\b` +
   // "same question three times in a row" (shipped 2026-08-25)
   `|\\bsame\\s+(?:question|ask)\\b[^.!?]{0,30}\\b${COUNT}\\s+(?:${REP_ADJ})?times?\\b` +
+  // the repeat itself as the punchline: "same answer as four minutes ago", "same as last time
+  // you asked", "already gave that one" (dec 2026, on a time ask the answer had changed for)
+  `|\\bsame\\s+(?:answer|reply|thing)\\s+as\\s+(?:${COUNT}\\s+\\w+\\s+ago|a\\s+\\w+\\s+ago|last\\s+time|yesterday)\\b` +
+  `|\\bsame\\s+as\\s+(?:the\\s+)?last\\s+time\\s+(?:you|u)\\s+asked\\b` +
+  `|\\balready\\s+(?:gave|answered|told)\\s+(?:you\\s+)?(?:this|that|it)\\b` +
   // "watching you spam bronze silver gold to yourself"
   `|\\b(?:you|u)\\s+(?:spam|keep\\s+spamming)\\b` +
   // the memo as a receipt against them: "in the memo three separate times", "per your

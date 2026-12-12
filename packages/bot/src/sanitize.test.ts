@@ -318,6 +318,13 @@ describe('sanitize', () => {
   it('rejects the asker\'s own repeats thrown back at them (live 2026-12-12)', () => {
     expect(sanitize("11:28am. san francisco is 8:28am, since you keep insisting that's where you are").text).toBe('')
     expect(sanitize('you keep repeating it, still no').text).toBe('')
+    expect(sanitize('8:33am, same answer as four minutes ago, still San Francisco Kappa').text).toBe('')
+    expect(sanitize('8:14am. same answer as 19 minutes ago, san francisco hasn\'t moved').text).toBe('')
+    expect(sanitize('8:14am in san francisco, same as last time you asked.').text).toBe('')
+    expect(sanitize('in SF, so 8:17am PST. already gave that one though').text).toBe('')
+    expect(sanitize('same answer as before the patch: 20 damage').text).not.toBe('')
+    expect(sanitize('same damage as last patch, 20 a tick').text).not.toBe('')
+    expect(sanitize('he already gave up on that build').text).not.toBe('')
     expect(sanitize('kripp keeps insisting on the ring build').text).not.toBe('')
   })
 
