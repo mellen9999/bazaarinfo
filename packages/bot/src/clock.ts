@@ -193,7 +193,12 @@ const WHO_TIME = new RegExp(`\\bwh?at(?:'?s|\\s+is)\\s+${NAME}(?:'s)?\\s+(?:loca
 // the asker saying where they are, as the answer to a clock exchange: "im san francisco" got
 // "10:54am then, same as toronto" at 7:54am pacific — no shape matched, so no section at all.
 const HOME_TAIL = String.raw`(?:\s+(?:bro|brother|bruh|man|dude|btw|tho|though|lol|lmao|actually|fyi))*`
-const HOME = new RegExp(String.raw`^(?:(?:no|nah|nope|actually|well|but|bro|dude|lol)[,\s]+)*(?:i\s*'?m|i\s+am|we'?re|we\s+are|i\s+live)\s+(?:(?:based|located|living|currently|actually|over|out|up|down)\s+)*(?:(?:in|from|at|near|on)\s+)?(?:the\s+)?([^,?!;]+?)(?=\s+(?:not|and|or|but|so|when|if|which)\s|[,?!;]|${HOME_TAIL}$)`, 'i')
+const HOME_I = String.raw`(?:i\s*'?m|i\s+am|we'?re|we\s+are|i\s+live)\s+(?:(?:based|located|living|currently|actually|over|out|up|down)\s+)*`
+// the place runs to the next clause: "im from san francisco what time is it" → "san francisco"
+const HOME_CAP = String.raw`(?:the\s+)?([^,?!;]+?)(?=\s+(?:not|and|or|but|so|when|if|which|wh?at'?s?|how|is\s+it|time)\b|[,?!;]|${HOME_TAIL}$)`
+const HOME = new RegExp(String.raw`^(?:(?:no|nah|nope|actually|well|but|bro|dude|lol)[,\s]+)*${HOME_I}(?:(?:in|from|at|near|on)\s+)?${HOME_CAP}`, 'i')
+// after the ask instead of before it ("what time is it im in berlin"): the preposition is required
+const HOME_MID = new RegExp(String.raw`\b${HOME_I}(?:in|from|near)\s+${HOME_CAP}`, 'i')
 const THREAD_MS = 10 * 60_000
 
 const FILLER = /\b(?:right\s+now|at\s+the\s+moment|currently|rn|now|today|tonight|atm|pls|plz|please|exactly|again|local\s+time|time\s*zone|time)\b/gi
@@ -242,9 +247,12 @@ function personAsked(q: string, cx: ClockCtx): string | null {
   return null
 }
 
-/** where the asker says they are ("im in berlin", or just "berlin") — only read inside a clock thread */
+/** where the line says its author is: "im in berlin", "what time is it im from berlin" */
+const statedHome = (q: string): string | null => HOME.exec(q)?.[1] ?? HOME_MID.exec(q)?.[1] ?? null
+
+/** the same, or the whole message when it is just a place ("berlin") — only read inside a clock thread */
 function homeText(q: string): string | null {
-  return HOME.exec(q)?.[1] ?? (q.split(' ').length <= 3 ? q : null)
+  return statedHome(q) ?? (q.split(' ').length <= 3 ? q : null)
 }
 const zoneKey = (raw: string) => raw.toLowerCase().replace(FILLER, ' ').replace(/\s+/g, ' ').trim().replace(/^the\s+/, '')
 
@@ -258,7 +266,7 @@ export function clockHomes(lines: { user: string; text: string; ts: number }[], 
   for (const m of lines) {
     if (now - m.ts >= THREAD_MS) continue
     // the line as typed to the bot: "!b im in sf", "@bazaarinfo im in sf"
-    const said = HOME.exec(norm(m.text.replace(/^\s*(?:![\w-]+|@\w+)[,:]?\s+/, '')))?.[1]
+    const said = statedHome(norm(m.text.replace(/^\s*(?:![\w-]+|@\w+)[,:]?\s+/, '')))
     if (said && (ALIAS.has(zoneKey(said)) || cleanPlace(said))) out.set(m.user.toLowerCase(), said)
   }
   return out
@@ -292,7 +300,8 @@ export function placeCandidate(query: string, loose = false, cx: ClockCtx = {}):
   // "time in X" names a place outright; bare "time X" could be "time bed"
   const tries: [string | undefined | null, boolean][] = [[ASK_PLACE.exec(q)?.[1], false], [ASK_FOR.exec(q)?.[1], true], [bare?.[2], !bare?.[1]]]
   if (loose || FOLLOW.test(q) || parseClockTimes(q).length) for (const m of q.matchAll(PREP_ANY)) tries.push([m[1], true])
-  if (cx.thread) tries.push([homeText(q), true])
+  // said outright next to a clock ask ("im from berlin what time is it"), or anywhere in a clock thread
+  tries.push([cx.thread ? homeText(q) : CLOCK_ASK.test(q) ? statedHome(q) : null, true])
   for (const [raw, major] of tries) {
     if (!raw || zoneHits(raw).length) continue
     const place = cleanPlace(raw)
@@ -387,10 +396,11 @@ export function getClockLine(query: string, o: ClockOpts = {}): string {
   const who = personAsked(q, o)
   const explicit = CLOCK_ASK.test(q) || BARE.test(q) || ZONE_TIME.test(q)
   const asked = FOLLOW.test(q)
-  // they said where they are, not asked anything: a zone the table knows or a place worth a lookup
-  const at = o.thread && !explicit && !asked ? homeText(q) : null
+  // they said where they are — alongside a clock ask, or as the reply to one: a zone the table
+  // knows or a place worth a lookup
+  const at = asked ? null : explicit ? statedHome(q) : o.thread ? homeText(q) : null
   const home = at !== null && (ALIAS.has(zoneKey(at)) || (cand !== null && cand.place === cleanPlace(at)))
-  const followUp = asked || home
+  const followUp = asked || (home && !explicit)
   // no place in the ask itself, but they said where they are a moment ago
   const carried = at === null && (!hits.length || ownZone(q)) ? carriedHome(q, o) : null
   const carriedZones = carried && cand === null ? ALIAS.get(zoneKey(carried.text)) : undefined
@@ -461,8 +471,8 @@ export function getClockLine(query: string, o: ClockOpts = {}): string {
   // "kripp said 8pm est" names a time and a zone but asks nothing — no section at all
   if (!parts.length && !explicit && !schedZone && !followUp) return ''
   if (!parts.length || home || (explicit && !times.length)) parts.unshift(zones.map((z) => nowIn(z, now, zones.length === 1)).join('; '))
-  const tail = home
+  const tail = home && !explicit
     ? ` [USER] just said that's where they are: if the thread is about the time for them, this is their local time, otherwise ignore it.`
-    : viaCarry ? ` ${carried!.who ?? '[USER]'} said in chat that's where they are, so this is their local time.` : ''
+    : home || viaCarry ? ` ${carried?.who ?? '[USER]'} said in chat that's where they are, so this is their local time.` : ''
   return `\n${CLOCK_HEAD}, computed from the system clock — ${EXPLICIT_HINT}): ${parts.join('. ')}.${note ? ` also: ${note}.` : ''}${tail}`
 }

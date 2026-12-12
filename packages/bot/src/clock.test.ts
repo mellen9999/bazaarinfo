@@ -212,6 +212,33 @@ describe('whose time it is, and where they said they are', () => {
       expect(live(q)).toBe('')
     })
 
+    // live 2026-12-12 in #mellen: one message, statement and ask together, no thread around it.
+    // no section fired and the reply led with the ET clock: "11:28am. san francisco is 8:28am"
+    it.each([
+      'im from san francisco what time is it', 'im in san francisco, what time is it?', 'what time is it im in san francisco',
+      "i'm from san francisco whats the time", 'i live in san francisco what day is it',
+    ])('%s → the city and the ask in one message, no thread needed', (q) => {
+      __setPlaceForTest('san francisco', SF)
+      const l = live(q)
+      expect(l).toContain('now in San Francisco, California, US: saturday 12 dec 7:54am (07:54), PST UTC-8, 3h behind ET')
+      expect(l).toContain("[USER] said in chat that's where they are, so this is their local time")
+      expect(placeCandidate(q)).toEqual({ place: 'san francisco', major: true })
+    })
+
+    it('the same with a zone, and a place in the ask still wins', () => {
+      expect(live('im pst what time is it')).toContain('now in PT: saturday 12 dec 7:54am (07:54)')
+      __setPlaceForTest('san francisco', SF)
+      __setPlaceForTest('tokyo', place('Tokyo', 'Asia/Tokyo', { region: 'Tokyo', country: 'JP' }))
+      const l = live('im from san francisco what time is it in tokyo')
+      expect(l).toContain('now in Tokyo')
+      expect(l).not.toContain('San Francisco')
+    })
+
+    it('a statement that is not a place leaves the plain ask alone', () => {
+      __setPlaceForTest('bored', place('Bored', 'Europe/Berlin', { population: 300, feature: 'PPL' }))
+      for (const q of ['im bored what time is it', 'im not sure what time is it', 'im mellen what time is it']) expect(live(q)).toBe('')
+    })
+
     it('also restates the ET time the bot just gave', () => {
       __setPlaceForTest('san francisco', SF)
       const l = live('im san francisco', { thread: true, said: '10:54am ET, don blob.' })
@@ -272,7 +299,7 @@ describe('whose time it is, and where they said they are', () => {
     it('clockHomes reads "im in X" off the recent lines, newest winning', () => {
       const line = (user: string, text: string, ago = 5_000) => ({ user, text, ts: LIVE - ago })
       const m = clockHomes([
-        line('Mellen', '!b im toronto', 90_000), line('mellen', '!b no im san francisco, not toronto'), line('dongblob', '@bazaarinfo i live in sf'),
+        line('Mellen', '!b im toronto', 90_000), line('mellen', '!b im from san francisco what time is it'), line('dongblob', '@bazaarinfo i live in sf'),
         line('wollip', 'im not sure lol'), line('tea', 'first time in chat'), line('old', 'im in berlin', 11 * 60_000),
       ], LIVE)
       expect([...m]).toEqual([['mellen', 'san francisco'], ['dongblob', 'sf']])

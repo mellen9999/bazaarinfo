@@ -315,6 +315,12 @@ describe('sanitize', () => {
     expect(sanitize('she clears the board fast').text).toBe('she clears the board fast')
   })
 
+  it('rejects the asker\'s own repeats thrown back at them (live 2026-12-12)', () => {
+    expect(sanitize("11:28am. san francisco is 8:28am, since you keep insisting that's where you are").text).toBe('')
+    expect(sanitize('you keep repeating it, still no').text).toBe('')
+    expect(sanitize('kripp keeps insisting on the ring build').text).not.toBe('')
+  })
+
   // --- DRAFT_LEAK: the model's drafting voice shipped as the reply (live 2026-12-11) ---
   it('rejects a reply that is the draft, not the answer', () => {
     expect(sanitize('Got enough - dongblob meant "OD", which is Valve\'s actual confirmed Half-Life 3 title. a mod, light one-liner reply: it\'s Half-Life: Alyx 2? no - OD\'s the real one').text).toBe('')

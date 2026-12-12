@@ -51,7 +51,7 @@ export const ASK_COUNT_LEAK = new RegExp(
   `|\\b${ORD}\\s+time['’]s\\b` +
   // "asked this yesterday too", "you keep asking", "asking again"
   `|\\b(?:asked|answered)\\s+(?:this|that|it)\\s+(?:yesterday|already|before|earlier|twice|again)\\b` +
-  `|\\b(?:you|u|they)\\s+keep\\s+(?:asking|typing|posting|saying)\\b` +
+  `|\\b(?:you|u|they)\\s+keep\\s+(?:asking|typing|posting|saying|insisting|repeating|claiming)\\b` +
   // "narracott asking twice now so: ..." (dec 2026)
   `|\\b(?:asking|asked)\\s+(?:(?:this|that|it)\\s+)?twice\\b` +
   // "your 6th 'what did i miss' this month"
