@@ -19,6 +19,11 @@ let adoptDay = ''
 let adoptedToday = 0
 let pausedUntil = 0
 
+// twitch's, kick's and youtube's own pictures (a sub emote, a collectible): a chatter can hold one
+// in heatsync, but a copy in the bot's inventory draws it on the bot's lines where the platform
+// itself never would. only pictures hosted elsewhere (heatsync, 7tv, bttv, ffz) are adopted.
+const PLATFORM_PICTURE = /^https:\/\/(?:static-cdn\.jtvnw\.net|files\.kick\.com|[a-z0-9-]+\.ggpht\.com)\//i
+
 interface Row { custom_name?: unknown; name?: unknown; url?: unknown; width?: unknown; height?: unknown; source?: unknown; source_id?: unknown; zero_width?: unknown }
 
 function base(): string {
@@ -70,7 +75,7 @@ async function adopt(rows: Row[], text: string): Promise<void> {
     const customName = nameOf(r)!
     if (botOwned.has(customName)) { noteBotHsEmote(customName); continue }
     if (added >= MAX_ADOPT_PER_MSG || adoptedToday >= DAY_CAP) return
-    if (typeof r.url !== 'string') continue
+    if (typeof r.url !== 'string' || PLATFORM_PICTURE.test(r.url)) continue
     const body: Record<string, unknown> = { emoteUrl: r.url, emoteName: typeof r.name === 'string' ? r.name : customName, customName }
     if (typeof r.source === 'string') body.source = r.source
     if (typeof r.source_id === 'string') body.sourceId = r.source_id
