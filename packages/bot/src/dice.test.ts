@@ -43,6 +43,7 @@ describe('parseDice', () => {
   it('defaults to a d20', () => expect(parseDice('roll for crit')).toEqual([{ count: 1, sides: 20 }]))
   it('reads counts and spaced counts', () =>
     expect(parseDice('Roll a d20 and attack with 3 d6\'s')).toEqual([{ count: 1, sides: 20 }, { count: 3, sides: 6 }]))
+  it('reads a 1-N range as a die', () => expect(parseDice('roll 1-100')).toEqual([{ count: 1, sides: 100 }]))
   it('reads 2d8', () => expect(parseDice('roll 2d8 dmg')).toEqual([{ count: 2, sides: 8 }]))
   it('ignores non-standard dice and silly counts', () =>
     expect(parseDice('roll 99d6 and a d7')).toEqual([{ count: 1, sides: 20 }]))

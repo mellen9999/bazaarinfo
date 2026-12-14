@@ -16,6 +16,8 @@ export type Rng = (sides: number) => number
 
 const SIDES = new Set([4, 6, 8, 10, 12, 20, 100])
 const MAX_COUNT = 20
+const MAX_RANGE = 1_000_000
+const RANGE = /\b1\s*(?:-|to|through)\s*(\d{1,7})\b/i
 
 /** marks the section; ai-verify keys its roll check off it */
 export const DICE_HEAD = 'Dice (REAL'
@@ -49,10 +51,15 @@ export function parseDice(query: string): Die[] {
     if (!SIDES.has(sides) || count < 1 || count > MAX_COUNT) continue
     if (!dice.some((d) => d.sides === sides && d.count === count)) dice.push({ count, sides })
   }
-  return dice.length ? dice.slice(0, 4) : [{ count: 1, sides: 20 }]
+  if (dice.length) return dice.slice(0, 4)
+  // "roll 1-100", "roll 1 to 6": a die of that many sides
+  const range = RANGE.exec(query)
+  const top = range ? Number(range[1]) : 0
+  return [{ count: 1, sides: top >= 2 && top <= MAX_RANGE ? top : 20 }]
 }
 
-const cryptoRng: Rng = (sides) => randomInt(1, sides + 1)
+/** uniform 1..sides from the os csprng (rejection-sampled, no modulo bias) */
+export const cryptoRng: Rng = (sides) => randomInt(1, sides + 1)
 
 export function rollDice(dice: Die[], rng: Rng = cryptoRng): Rolled[] {
   return dice.map((d) => {

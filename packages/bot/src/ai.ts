@@ -30,6 +30,7 @@ import { isWorldCupQuery, refreshWorldCupIfNeeded } from './worldcup'
 import { isWeatherQuery, refreshWeatherIfNeeded } from './weather'
 import { CLOCK_HEAD, refreshClockIfNeeded } from './clock'
 import { findWrongRolls } from './dice'
+import { findWrongChance } from './chance'
 import { clockCtx } from './ai-build'
 import { isHsRatingQuery, refreshHsIfNeeded } from './hs'
 import { isHsCardQuery, isHearthstoneCategory, refreshHsCardsIfNeeded } from './hs-cards'
@@ -808,6 +809,14 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         log(`ai: roll ${wrongRolls.join(' / ')} not what the dice rolled, retrying (attempt ${attempt + 1})`)
         if (retry(`You wrote ${wrongRolls.map((w) => `"${w}"`).join(' and ')}, which is not what the bot rolled. ${RETRY_TAIL}Use exactly the numbers in the Dice section.`)) continue
         return miss('fake_roll_blocked')
+      }
+      // same for a coin, a random number, a random hero/item/chatter or a pick among options:
+      // the draw is the answer, so a reply that doesn't say it is the model choosing again
+      const wrongDraws = findWrongChance(result.text, userMessage)
+      if (wrongDraws.length > 0) {
+        log(`ai: random draw not stated (${wrongDraws.join(' / ')}), retrying (attempt ${attempt + 1})`)
+        if (retry(`Wrong: ${wrongDraws.join('; ')}. ${RETRY_TAIL}Say exactly the result in the Random section.`)) continue
+        return miss('fake_draw_blocked')
       }
       // punctuation-streak backstop. the SHAPE nudge in the context handles most of this for
       // free; this catches the times the model writes its fourth identical clause—clause in a

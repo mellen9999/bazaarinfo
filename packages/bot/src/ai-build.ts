@@ -4,7 +4,7 @@ import { isGameActive } from './trivia'
 import { getPatchInfo } from './patch'
 import { getOfficialEventLine } from './official-posts'
 import { OVERLAY, isOverlayFresh, resolvePatch, selectNotes, patchScope, newCardNote } from './patch-notes'
-import { exact, isMissingCardName } from './store'
+import { exact, isMissingCardName, getHeroNames, getItems } from './store'
 import { getWorldCupLine } from './worldcup'
 import { isHsRatingQuery, extractSubject, hsContext } from './hs'
 import { isHsCardQuery, isHsCardIntent, isHearthstoneCategory, hsCardContext } from './hs-cards'
@@ -16,6 +16,8 @@ import { getWeatherLine } from './weather'
 import { clockHomes, clockThread, getClockLine, parseClockTimes, type ClockCtx, type Instant } from './clock'
 import { getShirtLine } from './shirt'
 import { getDiceLine } from './dice'
+import { getChanceLine } from './chance'
+import { BOT_LOGINS } from './hslogs'
 import { META_QUERY_RE } from './intents'
 import { isPastaRecall } from './pasta'
 import { getTopicalDigest } from './topical'
@@ -220,6 +222,19 @@ export function statsTarget(query: string): string {
 // detects @-mention win/point comparisons so both users' stats can be injected
 export const COMPARISON_RE = /\b(?:more|fewer|higher|better)\s+(?:trivia\s+)?(?:wins?|points?|scores?)\s+than\b/i
 
+
+const ACTIVE_CHATTER_MS = 10 * 60_000
+
+/** handles that spoke in the last 10 minutes: the pool a "random chatter" is drawn from */
+function activeChatters(channel: string, botName: string): string[] {
+  const since = Date.now() - ACTIVE_CHATTER_MS
+  const seen = new Set<string>()
+  for (const m of getRecent(channel)) {
+    const u = m.user.toLowerCase()
+    if (m.kind !== 'event' && m.ts >= since && u !== botName && !BOT_LOGINS.has(u)) seen.add(m.user)
+  }
+  return [...seen]
+}
 
 export function buildUserMessage(query: string, ctx: AiContext & { user: string; channel: string }, history?: RemoteHistory | null): UserMessageResult {
   // neutralize authority-tag spoofing before the query touches any prompt text: a non-mod
@@ -566,6 +581,12 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   const shirtLine = getShirtLine(ctx.channel, query)
   // a roll ask gets a real roll — the chatter's own words, never our bare-!b scaffolding
   const diceLine = getDiceLine(ctx.displayQuery ?? query)
+  // coin, random number / hero / item / chatter, a pick among listed options, the 8-ball
+  const chanceLine = getChanceLine(ctx.displayQuery ?? query, ctx.user, {
+    heroes: getHeroNames,
+    items: () => getItems().map((c) => c.Title),
+    chatters: () => activeChatters(ctx.channel, botName),
+  })
 
   // hearthstone battlegrounds standings — kripp's chat is a hearthstone chat, and a BG
   // rating ask used to get "THIS is bazaar chat not hearthstone's". official blizzard data
@@ -963,6 +984,7 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     { name: 'clock', text: clockLine, base: -105 },
     // the rolled result IS the answer to "roll" — evicted, the model picks the number itself
     { name: 'dice', text: diceLine, base: -104.9 },
+    { name: 'chance', text: chanceLine, base: -104.89 },
     // the shirt bet is the direct answer when it fires — same never-evict tier
     { name: 'shirt', text: shirtLine, base: -104.8 },
     // the title IS the answer to "title" — same never-evict tier
