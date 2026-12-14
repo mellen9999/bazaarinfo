@@ -15,6 +15,7 @@ import { getGameDossierLine, isUngroundedGame, canonicalGameName } from './game-
 import { getWeatherLine } from './weather'
 import { clockHomes, clockThread, getClockLine, parseClockTimes, type ClockCtx, type Instant } from './clock'
 import { getShirtLine } from './shirt'
+import { getDiceLine } from './dice'
 import { META_QUERY_RE } from './intents'
 import { isPastaRecall } from './pasta'
 import { getTopicalDigest } from './topical'
@@ -563,6 +564,8 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   // chat bets on the colour, so every branch of this line is either a real read or an
   // explicit "no look yet"; there is nothing here to guess from.
   const shirtLine = getShirtLine(ctx.channel, query)
+  // a roll ask gets a real roll — the chatter's own words, never our bare-!b scaffolding
+  const diceLine = getDiceLine(ctx.displayQuery ?? query)
 
   // hearthstone battlegrounds standings — kripp's chat is a hearthstone chat, and a BG
   // rating ask used to get "THIS is bazaar chat not hearthstone's". official blizzard data
@@ -958,6 +961,8 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     { name: 'weather', text: weatherLine, base: -105 },
     // a time somewhere else is the direct answer when it fires — same never-evict tier
     { name: 'clock', text: clockLine, base: -105 },
+    // the rolled result IS the answer to "roll" — evicted, the model picks the number itself
+    { name: 'dice', text: diceLine, base: -104.9 },
     // the shirt bet is the direct answer when it fires — same never-evict tier
     { name: 'shirt', text: shirtLine, base: -104.8 },
     // the title IS the answer to "title" — same never-evict tier

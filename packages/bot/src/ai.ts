@@ -29,6 +29,7 @@ import { isEnglishOnly, looksNonEnglish, ENGLISH_ONLY_RETRY } from './english-on
 import { isWorldCupQuery, refreshWorldCupIfNeeded } from './worldcup'
 import { isWeatherQuery, refreshWeatherIfNeeded } from './weather'
 import { CLOCK_HEAD, refreshClockIfNeeded } from './clock'
+import { findWrongRolls } from './dice'
 import { clockCtx } from './ai-build'
 import { isHsRatingQuery, refreshHsIfNeeded } from './hs'
 import { isHsCardQuery, isHearthstoneCategory, refreshHsCardsIfNeeded } from './hs-cards'
@@ -798,6 +799,15 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
           continue
         }
         log(`ai: time ${wrongTimes.join('/')} still not in the Clock section after retry, shipping`)
+      }
+      // a roll the Dice section didn't make is the model picking a number again (it picked nat
+      // 1 / nat 20 two thirds of the time). retry until it narrates the real roll; out of
+      // retries, go silent rather than ship a made-up result as a die roll.
+      const wrongRolls = findWrongRolls(result.text, userMessage)
+      if (wrongRolls.length > 0) {
+        log(`ai: roll ${wrongRolls.join(' / ')} not what the dice rolled, retrying (attempt ${attempt + 1})`)
+        if (retry(`You wrote ${wrongRolls.map((w) => `"${w}"`).join(' and ')}, which is not what the bot rolled. ${RETRY_TAIL}Use exactly the numbers in the Dice section.`)) continue
+        return miss('fake_roll_blocked')
       }
       // punctuation-streak backstop. the SHAPE nudge in the context handles most of this for
       // free; this catches the times the model writes its fourth identical clause—clause in a
