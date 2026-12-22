@@ -256,6 +256,29 @@ describe('remote pasta', () => {
   })
 })
 
+describe('old-window pastas come from heatsync', () => {
+  const pasta = 'Dearest Reynad, it has come to my attention that my opponent has obtained items that have allowed him to defeat me'
+  it('a keywordless ask past the local window asks heatsync for that window', () => {
+    withKey()
+    db.logChat('c', 'someone', 'hello there friend'); db.flushWrites()
+    db.getDb().run(`UPDATE chat_messages SET created_at = datetime('now', '-10 days')`)
+    const need = planRecallPrefetch('what was that copypasta from last month', 'c', 'asker')
+    expect(need?.windowPastas?.to).toBeDefined()
+    expect(need?.windowPastas?.from! < need?.windowPastas?.to!).toBe(true)
+  })
+  it('a window local already covers costs nothing', () => {
+    withKey()
+    db.logChat('c', 'someone', 'hello there friend'); db.flushWrites()
+    db.getDb().run(`UPDATE chat_messages SET created_at = datetime('now', '-40 days')`)
+    expect(planRecallPrefetch('what was that copypasta from last week', 'c', 'asker')).toBeNull()
+  })
+  it('the remote top pasta is the answer when local has no match', () => {
+    const out = buildChatRecall('what was that copypasta from last month', 'c', 'asker', { windowPastas: [{ text: pasta, repeats: 40, users: 12, days: 3, first_at: '2026-11-01T00:00:00.000Z', last_at: '2026-11-03T00:00:00.000Z' }] })
+    expect(out).toContain('VERBATIM')
+    expect(out).toContain('Dearest Reynad')
+  })
+})
+
 describe('planRecallPrefetch — only when recall will run', () => {
   it('no key → null', () => {
     expect(planRecallPrefetch('what did bob say earlier about boomerang', 'c', 'asker')).toBeNull()

@@ -24,6 +24,7 @@ export interface HistoryNeed {
   profiles?: string[] // existence / first_seen / message count
   words?: { term: string; from?: string; to?: string } // `user`'s term-count
   footprint?: string // whole-channel term footprint
+  windowPastas?: { from?: string; to?: string } // the window's most-repeated pastas, older than local
 }
 
 export interface RemoteHistory {
@@ -36,6 +37,7 @@ export interface RemoteHistory {
   profiles?: Map<string, hs.UserProfile>
   wordCount?: number
   footprint?: hs.TermFootprint
+  windowPastas?: hs.RemotePasta[]
 }
 
 export interface HistRow { username: string; message: string; created_at: string }
@@ -189,6 +191,10 @@ export async function prefetchHistory(channel: string, need: HistoryNeed, budget
       if (p && !closed) (out.profiles ??= new Map()).set(u, p)
     })
   }
+  if (need.windowPastas) run(async () => {
+    const e = await hs.getPastas(channel, { ...need.windowPastas, min_repeats: 3, limit: 10, signal })
+    if (e && !closed) out.windowPastas = e.data
+  })
   if (need.footprint) run(async () => { const f = await hs.getTermFootprint(channel, need.footprint!, signal); if (f && !closed) out.footprint = f.data })
   if (tasks.length === 0) return null
 

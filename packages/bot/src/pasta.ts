@@ -21,7 +21,7 @@ const PASTA_SCAFFOLD = new Set([
   'please','can','you','your','yall','yous','give','gimme','tell','show','post','say','said','read',
   'whats','what','wheres','where','does','did','how','the','that','this','our','his','her','their',
   'chats','chat','remember','remembers','just','wtf','was','were','one','from','earlier','before',
-  'yesterday','today','stream','someone','somebody','people','everyone','used','use','type','typed',
+  'yesterday','today','tonight','last','week','weeks','month','months','year','ago','spam','spammed','spamming','spammy','stream','someone','somebody','people','everyone','used','use','type','typed',
 ])
 
 export function isPastaRecall(query: string): boolean {

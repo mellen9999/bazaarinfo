@@ -493,6 +493,10 @@ export function parseChatTimeWindow(query: string): { sinceExpr: string | null; 
     const days = unit === 'week' ? n * 7 : unit === 'month' ? n * 30 : n
     return { sinceExpr: `-${days} days`, label: `Last ${n} ${unit}${n > 1 ? 's' : ''}'` }
   }
+  // "last week" / "last month" / "a month ago" with no number
+  if (/\b(?:last|a)\s*year(?:\s*ago)?\b/.test(q)) return { sinceExpr: '-365 days', label: "Last year's" }
+  if (/\blast\s*month\b|\ba\s*month\s*ago\b/.test(q)) return { sinceExpr: '-30 days', label: "Last month's" }
+  if (/\blast\s*week\b|\ba\s*week\s*ago\b/.test(q)) return { sinceExpr: '-7 days', label: "Last week's" }
   if (/\bpast\s*week\b/.test(q)) return { sinceExpr: '-7 days', label: "Past week's" }
   if (/\bpast\s*month\b/.test(q)) return { sinceExpr: '-30 days', label: "Past month's" }
   if (/\bchat\s*(log|history)?\b/.test(q)) return { sinceExpr: '-0 days', label: "Today's" }

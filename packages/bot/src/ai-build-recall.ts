@@ -4,11 +4,11 @@ import * as db from './db'
 import { getSummary } from './chatbuf'
 import { formatAge } from './ai-cache'
 import { buildFTSQuery, buildFTSQueryLoose, buildChatRecallFTS, findReferencedUser, RECALL_INTENT, parseChatTimeWindow } from './ai-query'
-import { isPastaRecall, findChatPasta, pastaText } from './pasta'
+import { isPastaRecall, findChatPasta, pastaText, pastaKeywords } from './pasta'
 import { stripChatMessage } from './ai-build-chat'
 import { isTitleQuery } from './channel-title'
 import { hslogsEnabled } from './hslogs'
-import { mergeHistory, normText, localPastaSatisfies, type HistoryNeed, type RemoteHistory } from './hslogs-context'
+import { mergeHistory, normText, localTs, localPastaSatisfies, type HistoryNeed, type RemoteHistory } from './hslogs-context'
 
 // --- timeline builder ---
 
@@ -70,6 +70,9 @@ function buildPastaRecall(query: string, channel: string, remote?: RemoteHistory
   // local keeps a short window; a pasta older than that lives in heatsync. the local
   // "most repeated" fallback (coverage 0) must not shadow a remote hit that matched the ask.
   if (remote?.pasta && (!hit || hit.coverage === 0)) hit = remote.pasta
+  // a keywordless ask about a window older than local: heatsync's most-repeated in that window
+  const top = remote?.windowPastas?.find((p) => p && typeof p.text === 'string' && typeof p.repeats === 'number')
+  if (top && (!hit || hit.coverage === 0)) hit = { message: top.text, reps: top.repeats, coverage: 0 }
   if (!hit) {
     return 'Requested pasta: NOT in chat logs. Tell [USER] plainly you don\'t have that one logged — do NOT invent a "retired/burned/not reheating" excuse. Offer to write a fresh one if they want.'
   }
@@ -90,6 +93,16 @@ function buildContentRecall(query: string, channel: string, timeWindow: ReturnTy
     try {
       const since = timeWindow?.sinceExpr ?? '-2 days'
       const repeats = db.findRepeatedMessages(channel, since, 3, 80, 5)
+      // heatsync's repeats from before the local window, after the local ones, deduped
+      const seen = new Set(repeats.map((r) => normText(r.message)))
+      for (const p of remote?.windowPastas ?? []) {
+        if (repeats.length >= 5) break
+        if (!p || typeof p.text !== 'string' || typeof p.repeats !== 'number' || typeof p.last_at !== 'string') continue
+        const k = normText(p.text)
+        if (seen.has(k)) continue
+        seen.add(k)
+        repeats.push({ message: p.text, count: p.repeats, created_at: localTs(p.last_at) })
+      }
       if (repeats.length > 0) {
         const lines = repeats.map((r) => `[${formatAge(r.created_at, now)} ×${r.count}] ${r.message.replace(/\n/g, ' ').slice(0, 280)}`)
         let text = `Repeated chat (${label}):\n${lines.join('\n')}`
@@ -140,6 +153,17 @@ function countWord(query: string): RegExpMatchArray | null {
     ?? query.match(/'([^']+)'/)
 }
 
+/** the span of an asked window that local no longer holds, or undefined when local covers it */
+function windowPastaNeed(query: string, channel: string): HistoryNeed['windowPastas'] {
+  const w = parseChatTimeWindow(query)
+  if (!w) return undefined
+  const floor = db.getOldestChatTs(channel)
+  const days = w.sinceExpr === null ? null : Number(w.sinceExpr.match(/-(\d+) days/)?.[1] ?? 0)
+  const from = days === null ? undefined : new Date(Date.now() - (days + 1) * 86_400_000).toISOString()
+  const to = floor ? floor.replace(' ', 'T') + '.000Z' : undefined
+  return !to || from === undefined || from < to ? { from, to } : undefined
+}
+
 const dayAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
 const isoZ = (localTs: string) => localTs.replace(' ', 'T') + '.000Z'
 
@@ -151,7 +175,15 @@ const isoZ = (localTs: string) => localTs.replace(' ', 'T') + '.000Z'
  */
 export function planRecallPrefetch(query: string, channel: string, asker?: string): HistoryNeed | null {
   if (!hslogsEnabled()) return null
-  if (isPastaRecall(query)) return localPastaSatisfies(query, channel) ? null : { pasta: query }
+  if (isPastaRecall(query)) {
+    // no keyword to match ("that copypasta from last month"): the window's top repeats,
+    // from heatsync when the window reaches past what local keeps (a keyword search needs keywords)
+    if (pastaKeywords(query).length === 0) {
+      const windowPastas = windowPastaNeed(query, channel)
+      return windowPastas ? { windowPastas } : null
+    }
+    return localPastaSatisfies(query, channel) ? null : { pasta: query }
+  }
 
   const at = query.match(/@([a-zA-Z0-9_]+)/)?.[1]?.toLowerCase()
   const timeWindow = parseChatTimeWindow(query)
@@ -169,10 +201,11 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
   if (!user && asker && FIRST_PERSON_RE.test(query)) user = asker.toLowerCase()
 
   if (!user) {
+    if (PASTA_INTENT_RE.test(query)) need.windowPastas = windowPastaNeed(query, channel)
     const fts = buildChatRecallFTS(query, '')
     if (!fts) return null
     need.content = fts.replace(/["()*]|\b(?:OR|AND|NOT)\b/g, ' ').replace(/\s+/g, ' ').trim()
-    return need.content ? need : null
+    return need.content || need.windowPastas ? need : null
   }
   need.user = user
 
