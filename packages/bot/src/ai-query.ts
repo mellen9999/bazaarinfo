@@ -104,7 +104,6 @@ export interface ResolvedEntities {
   tag: string | undefined
   day: number | undefined
   effects: string[]
-  chatQuery: string | undefined
   knowledge: string[]
   glossary: string[]
   isGame: boolean
@@ -114,7 +113,7 @@ export interface ResolvedEntities {
 export function extractEntities(query: string): ResolvedEntities {
   const result: ResolvedEntities = {
     cards: [], monsters: [], hero: undefined, tag: undefined,
-    day: undefined, effects: [], chatQuery: undefined, knowledge: [], glossary: [],
+    day: undefined, effects: [], knowledge: [], glossary: [],
     isGame: isGameTerm(query),
   }
   // an ask about another game ("which hero in deadlock", "explain nurse harrow in deadlock")
@@ -159,10 +158,6 @@ export function extractEntities(query: string): ResolvedEntities {
   // day number
   const dayMatch = query.match(/day\s+(\d+)/i)
   if (dayMatch) result.day = parseInt(dayMatch[1])
-
-  // @username → chat search (alphanumeric + underscore only — safe for FTS)
-  const atMatch = query.match(/@([a-zA-Z0-9_]+)/)
-  if (atMatch) result.chatQuery = atMatch[1]
 
   // sliding window: 3→2→1 word combos.
   // Single-word matches are gated: short or common English words ("do", "pasta", "chat") false-match
@@ -479,6 +474,48 @@ export function isNoise(text: string): boolean {
   return false
 }
 
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+const MONTH = String.raw`(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+const HOLIDAYS: [RegExp, number, number][] = [
+  [/\bchristmas eve\b/, 12, 24], [/\b(?:christmas|xmas)(?: day)?\b/, 12, 25], [/\bnew year'?s eve\b/, 12, 31],
+  [/\bnew year'?s(?: day)?\b/, 1, 1], [/\bhalloween\b/, 10, 31], [/\bvalentine'?s(?: day)?\b/, 2, 14],
+]
+// a day is only a chat-history ask next to a chat word: "may 10" alone could be anything
+const DAY_TOPIC = /\b(?:chat|chatters?|people|everyone|anyone|logs?|said|saying|say|talk(?:ing|ed)?|happen(?:ed|ing)?|stream(?:ed)?|messages?|spam(?:med|ming)?)\b/
+
+/**
+ * one specific UTC day an ask is about ("what was chat saying on may 10", "what happened in
+ * chat last christmas", "2026-05-10 logs"), as YYYY-MM-DD. a date without a year is its most
+ * recent past occurrence; a future date is not history and returns null.
+ */
+export function parseChatDay(query: string, now = new Date()): string | null {
+  const q = query.toLowerCase()
+  if (!DAY_TOPIC.test(q)) return null
+  let y: number | null = null
+  let m = 0
+  let d = 0
+  const iso = /\b(20\d\d)-(\d\d)-(\d\d)\b/.exec(q)
+  const md = new RegExp(String.raw`\b${MONTH}\.? (\d{1,2})(?:st|nd|rd|th)?\b(?:,? (20\d\d))?`).exec(q)
+  const dm = new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH}\b(?:,? (20\d\d))?`).exec(q)
+  if (iso) { y = +iso[1]; m = +iso[2]; d = +iso[3] }
+  else if (md) { m = MONTHS.indexOf(md[1].slice(0, 3)) + 1; d = +md[2]; y = md[3] ? +md[3] : null }
+  else if (dm) { m = MONTHS.indexOf(dm[2].slice(0, 3)) + 1; d = +dm[1]; y = dm[3] ? +dm[3] : null }
+  else {
+    const h = HOLIDAYS.find(([re]) => re.test(q))
+    if (!h) return null
+    m = h[1]; d = h[2]
+  }
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  if (y === null) {
+    y = now.getUTCFullYear()
+    if (Date.UTC(y, m - 1, d) > today) y--
+  }
+  const t = Date.UTC(y, m - 1, d)
+  const day = new Date(t)
+  if (day.getUTCMonth() !== m - 1 || day.getUTCDate() !== d || t > today) return null // feb 30, or the future
+  return day.toISOString().slice(0, 10)
+}
+
 export function parseChatTimeWindow(query: string): { sinceExpr: string | null; label: string } | null {
   const q = query.toLowerCase()
   if (/\ball\s*time\b/.test(q)) return { sinceExpr: null, label: "All-time" }
@@ -492,6 +529,11 @@ export function parseChatTimeWindow(query: string): { sinceExpr: string | null; 
     const unit = lastMatch[2]
     const days = unit === 'week' ? n * 7 : unit === 'month' ? n * 30 : n
     return { sinceExpr: `-${days} days`, label: `Last ${n} ${unit}${n > 1 ? 's' : ''}'` }
+  }
+  if (/\bthis\s*year\b/.test(q)) {
+    const now = new Date()
+    const days = Math.floor((now.getTime() - Date.UTC(now.getUTCFullYear(), 0, 1)) / 86_400_000)
+    return { sinceExpr: `-${days} days`, label: "This year's" }
   }
   // "last week" / "last month" / "a month ago" with no number
   if (/\b(?:last|a)\s*year(?:\s*ago)?\b/.test(q)) return { sinceExpr: '-365 days', label: "Last year's" }

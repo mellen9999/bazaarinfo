@@ -25,6 +25,9 @@ export interface HistoryNeed {
   words?: { term: string; from?: string; to?: string } // `user`'s term-count
   footprint?: string // whole-channel term footprint
   windowPastas?: { from?: string; to?: string } // the window's most-repeated pastas, older than local
+  topChatters?: 7 | 30 | 90 | 'all' // the channel's busiest chatters over that window
+  userCount?: { from?: string; to: string } // `user`'s message total in a window older than local (whole UTC days)
+  day?: string // one UTC day of chat (YYYY-MM-DD), `user`'s lines only when `user` is set
 }
 
 export interface RemoteHistory {
@@ -38,6 +41,10 @@ export interface RemoteHistory {
   wordCount?: number
   footprint?: hs.TermFootprint
   windowPastas?: hs.RemotePasta[]
+  topChatters?: hs.Chatter[]
+  userCount?: number
+  day?: hs.LogRow[]
+  firstDay?: string // the oldest day heatsync holds for this channel (YYYY-MM-DD)
 }
 
 export interface HistRow { username: string; message: string; created_at: string }
@@ -195,7 +202,45 @@ export async function prefetchHistory(channel: string, need: HistoryNeed, budget
     const e = await hs.getPastas(channel, { ...need.windowPastas, min_repeats: 3, limit: 10, signal })
     if (e && !closed) out.windowPastas = e.data
   })
-  if (need.footprint) run(async () => { const f = await hs.getTermFootprint(channel, need.footprint!, signal); if (f && !closed) out.footprint = f.data })
+  if (need.topChatters) run(async () => {
+    const e = await hs.getTopChatters(channel, need.topChatters!, 10, signal)
+    if (e && !closed) out.topChatters = e.data
+  })
+  if (user && need.userCount) run(async () => {
+    const p = await hs.getUserProfile(channel, user, signal, need.userCount)
+    if (p && !closed) out.userCount = p.messages
+  })
+  if (need.day) run(async () => {
+    const from = `${need.day}T00:00:00.000Z`
+    const to = `${need.day}T23:59:59.999Z`
+    // the day's start and its end: a stream is a few hours, and the first page alone is its opening minutes
+    const page = (order: 'old' | 'new') => user
+      ? hs.getUserMessages(channel, user, { from, to, order, limit: 100, signal, budget_ms: left() })
+      : hs.getMessages(channel, { from, to, order, limit: 300, signal, budget_ms: left() })
+    // with the archive's first day, so an empty day before it reads "logs start later", not "quiet"
+    const [a, b, days] = await Promise.all([page('old'), page('new'), hs.getDays(channel, signal)])
+    const firstDay = days?.at(-1)?.day
+    if (firstDay && !closed) out.firstDay = firstDay
+    if ((a || b) && !closed) {
+      const seen = new Set<string>()
+      out.day = [...(a?.data ?? []), ...(b?.data ?? [])]
+        // imported rows carry no message_id: the row itself is the key
+        .filter((r) => {
+          if (!r || typeof r.message !== 'string' || typeof r.timestamp !== 'string') return false
+          const k = `${r.timestamp}|${r.username}|${r.message}`
+          return !seen.has(k) && !!seen.add(k)
+        })
+        .sort((x, y) => (x.timestamp < y.timestamp ? -1 : 1))
+    }
+  })
+  if (need.footprint) run(async () => {
+    // with the archive's first day: a term first seen ON it may well be older than the logs
+    const [f, days] = await Promise.all([hs.getTermFootprint(channel, need.footprint!, signal), hs.getDays(channel, signal)])
+    if (closed) return
+    if (f) out.footprint = f.data
+    const firstDay = days?.at(-1)?.day
+    if (firstDay) out.firstDay = firstDay
+  })
   if (tasks.length === 0) return null
 
   let timer: ReturnType<typeof setTimeout> | undefined

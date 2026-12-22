@@ -91,11 +91,12 @@ async function get<T>(channel: string, path: string, params: Record<string, stri
       signal: outer ? AbortSignal.any([AbortSignal.timeout(heavy ? HEAVY_MS : FAST_MS), outer]) : AbortSignal.timeout(heavy ? HEAVY_MS : FAST_MS),
     })
     let res = await send()
-    // 202 = still computing; the same url answers 200 within ~3s. one retry, but only when a
+    // 202 = still computing; the same url answers 200 within a few seconds. retried only when a
     // caller budget (outer) is running — it cuts the wait short; budgetless callers just miss.
-    if (res.status === 202 && outer && !outer.aborted) {
+    // a long job can need more than one wait: keep asking until the caller's budget runs out
+    for (let tries = 0; res.status === 202 && outer && !outer.aborted && tries < 4; tries++) {
       const ra = Number(res.headers.get('retry-after'))
-      await new Promise<void>((r) => { const t = setTimeout(r, Math.min(Number.isFinite(ra) && ra > 0 ? ra : 2, 2) * 1000); outer.addEventListener('abort', () => { clearTimeout(t); r() }, { once: true }) })
+      await new Promise<void>((r) => { const t = setTimeout(r, Math.min(Number.isFinite(ra) && ra > 0 ? ra : 1, 1) * 1000); outer.addEventListener('abort', () => { clearTimeout(t); r() }, { once: true }) })
       if (outer.aborted) return null
       res = await send()
     }
@@ -157,9 +158,10 @@ export async function getUserMessages(channel: string, user: string, r: Range & 
 }
 
 // the profile is a bare object, not enveloped: {exists, username, first_seen, ...}
-export async function getUserProfile(channel: string, user: string, signal?: AbortSignal) {
+// window: whole UTC days, inclusive — the totals inside it (messages = the count in the window)
+export async function getUserProfile(channel: string, user: string, signal?: AbortSignal, window: { from?: string; to?: string } = {}) {
   if (forgottenCheck(user)) return null
-  const env = await get<Envelope<UserProfile>>(channel, `/users/${encodeURIComponent(user.toLowerCase())}/profile`, {}, false, TTL_AGG, signal)
+  const env = await get<Envelope<UserProfile>>(channel, `/users/${encodeURIComponent(user.toLowerCase())}/profile`, { from: window.from, to: window.to }, false, TTL_AGG, signal)
   const p = env?.data
   return p && typeof p.exists === 'boolean' ? p : null
 }

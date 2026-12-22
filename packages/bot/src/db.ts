@@ -1766,6 +1766,15 @@ export function getUserMessagesOldest(username: string, channel: string, limit =
   ).all(username.toLowerCase(), channel, limit) as FTSResult[]
 }
 
+// one UTC day of the retained chat ('YYYY-MM-DD'), oldest first, optionally one chatter's
+export function getChatOnDay(channel: string, day: string, limit = 400, username?: string): FTSResult[] {
+  const from = `${day} 00:00:00`
+  const to = `${day} 23:59:59`
+  return username
+    ? db.query('SELECT username, message, created_at FROM chat_messages WHERE LOWER(username) = ? AND channel = ? AND created_at BETWEEN ? AND ? ORDER BY created_at ASC LIMIT ?').all(username.toLowerCase(), channel, from, to, limit) as FTSResult[]
+    : db.query('SELECT username, message, created_at FROM chat_messages WHERE channel = ? AND created_at BETWEEN ? AND ? ORDER BY created_at ASC LIMIT ?').all(channel, from, to, limit) as FTSResult[]
+}
+
 // a random sample of the retained chat, optionally one chatter's — the local fallback for a
 // random-quote draw when heatsync can't answer. ORDER BY RANDOM() scans the window, which is
 // fine for a once-per-ask fallback over a 30-day table.

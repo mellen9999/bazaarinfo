@@ -169,15 +169,19 @@ describe('api quirks', () => {
     expect((await ctx.prefetchHistory('c', { user: 'bob', userOldest: true }))?.userOldest).toEqual([])
   })
 
-  it('202 then 200 inside the budget is retried once', async () => {
+  it('202s inside the budget are retried until the job is ready', async () => {
     withKey()
     let n = 0
-    impl = async () => (n++ === 0
-      ? new Response('{"status":"computing"}', { status: 202, headers: { 'retry-after': '0.05' } })
-      : new Response(JSON.stringify({ status: 'ready', computed_at: 'x', data: { term: 't', count: 3, distinct_users: 1, first_seen: null }, coverage: cov }), { status: 200 }))
+    impl = async (url) => {
+      if (url.includes('/days')) return ok([{ day: '2026-04-24', messages: 9, tier: 'cold' }])
+      return n++ < 2
+        ? new Response('{"status":"computing"}', { status: 202, headers: { 'retry-after': '0.05' } })
+        : new Response(JSON.stringify({ status: 'ready', computed_at: 'x', data: { term: 't', count: 3, distinct_users: 1, first_seen: null }, coverage: cov }), { status: 200 })
+    }
     const r = await ctx.prefetchHistory('c', { footprint: 't' }, 3000)
     expect(r?.footprint?.count).toBe(3)
-    expect(calls.length).toBe(2)
+    expect(r?.firstDay).toBe('2026-04-24')
+    expect(calls.filter((u) => u.includes('term-footprint')).length).toBe(3)
   })
 
   it('top-chatters drops the bot itself and known bots', async () => {
@@ -544,5 +548,85 @@ describe('older history keeps lore and person dossiers grounded', () => {
     db.flushWrites()
     const pd = buildPersonDossier('lapsed', 'c', { userRecent: [{ username: 'lapsed', display_name: 'lapsed', message: '@x only local line here', message_id: 'm', timestamp: '2026-03-01T00:00:00.000Z', reply_to_id: null }, ...Array.from({ length: 8 }, (_, i) => ({ username: 'lapsed', display_name: 'lapsed', message: `older ${i} unique`, message_id: `o${i}`, timestamp: '2026-03-01T00:00:00.000Z', reply_to_id: null }))] })
     expect(pd?.match(/only local line here/g)?.length).toBe(1)
+  })
+})
+
+const { chatterRankWindow } = await import('./ai-build-recall')
+const { parseChatDay } = await import('./ai-query')
+const { STANDINGS_RE } = await import('./ai-build')
+
+describe('every kind of history ask reaches heatsync', () => {
+  const pushChat = (u: string, m: string, ago: string) => {
+    db.logChat('c', u, m); db.flushWrites()
+    db.getDb().run(`UPDATE chat_messages SET created_at = datetime('now', '${ago}') WHERE message = ?`, [m])
+  }
+
+  it('top chatters: their own window, not the trivia standings', () => {
+    expect(chatterRankWindow('who chats the most here')).toBe('all')
+    expect(chatterRankWindow('top 5 chatters this month')).toBe(30)
+    expect(chatterRankWindow('biggest yapper this week')).toBe(7)
+    expect(chatterRankWindow('whats the best item')).toBeNull()
+    expect(STANDINGS_RE.test('top chatters')).toBe(false)
+    withKey()
+    expect(planRecallPrefetch('top 5 chatters all time', 'c', 'x')).toEqual({ topChatters: 'all' })
+    const out = buildChatRecall('top 5 chatters all time', 'c', 'x', { topChatters: [{ username: 'dongblob', messages: 41234, active_days: 200 }] })
+    expect(out).toContain('1. dongblob 41,234 msgs')
+    expect(out).toContain('all time')
+  })
+  it('top chatters with heatsync down: the local 30 days, said as that', () => {
+    pushChat('bob', 'hello there one', '-1 days')
+    expect(buildChatRecall('who chats the most here', 'c', 'x', null)).toContain('only the last 30 days')
+  })
+
+  it('chat-wide term count → term footprint', () => {
+    withKey()
+    expect(planRecallPrefetch('how many times has chat said KEKW', 'c', 'x')?.footprint).toBe('KEKW')
+    const out = buildChatRecall('how many times has chat said KEKW', 'c', 'x', { footprint: { term: 'KEKW', count: 1234, distinct_users: 56, first_seen: '2026-05-01T10:00:00.000Z' } })
+    expect(out).toContain('said 1,234 times by 56 chatters, first on 2026-05-01')
+    expect(buildChatRecall('how many times has chat said KEKW', 'c', 'x', null)).toContain('never guess one')
+  })
+
+  it('a specific day', () => {
+    const now = new Date('2026-12-22T12:00:00Z')
+    expect(parseChatDay('what was chat saying on may 10', now)).toBe('2026-05-10')
+    expect(parseChatDay('what happened in chat last christmas', now)).toBe('2025-12-25')
+    expect(parseChatDay('what did chat talk about on dec 30', now)).toBe('2025-12-30')
+    expect(parseChatDay('chat logs 2026-06-01', now)).toBe('2026-06-01')
+    expect(parseChatDay('may 10', now)).toBeNull()
+    expect(parseChatDay('chat on 2026-02-30', now)).toBeNull()
+    expect(parseChatDay('chat on 2027-01-01', now)).toBeNull()
+  })
+  it('a day older than local goes to heatsync; a local day does not', () => {
+    withKey()
+    pushChat('bob', 'hello there two', '-10 days')
+    expect(planRecallPrefetch('what was chat saying on 2026-05-10', 'c', 'x')).toEqual({ day: '2026-05-10' })
+    const recent = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)
+    expect(planRecallPrefetch(`what was chat saying on ${recent}`, 'c', 'x')).toBeNull()
+  })
+  it('a day renders real lines spread across it, or says it was quiet', () => {
+    const rows = Array.from({ length: 40 }, (_, i) => row(`u${i}`, `line number ${i} of the day`, `2026-05-10T${String(Math.floor(i / 2)).padStart(2, '0')}:00:00.000Z`))
+    const out = buildChatRecall('what was chat saying on 2026-05-10', 'c', 'x', { day: rows })
+    expect(out).toContain('Chat on 2026-05-10')
+    expect(out).toContain('line number 0 of the day')
+    expect(out).toContain('[18:00]') // the evening, not just the morning
+    expect(buildChatRecall('what was chat saying on 2026-05-10', 'c', 'x', { day: [] })).toContain('nothing logged')
+  })
+
+  it('a chatter\'s total over a window older than local adds heatsync\'s days', () => {
+    withKey()
+    pushChat('bob', 'hello there three', '-10 days')
+    pushChat('bob', 'hello there four', '-1 days')
+    const need = planRecallPrefetch('how many messages has @bob sent this year', 'c', 'x')
+    expect(need?.userCount?.to).toBe(new Date(Date.now() - 11 * 86_400_000).toISOString().slice(0, 10))
+    expect(need?.userCount?.from.startsWith(String(new Date().getUTCFullYear()))).toBe(true)
+    const out = buildChatRecall('how many messages has @bob sent this year', 'c', 'x', { userCount: 500 })
+    expect(out).toContain('502 total messages')
+  })
+})
+
+describe('a first sighting on the archive\'s first day is not "first ever"', () => {
+  it('says the logs start there', () => {
+    const out = buildChatRecall('how many times has chat said Kreygasm', 'c', 'x', { footprint: { term: 'Kreygasm', count: 322, distinct_users: 149, first_seen: '2026-04-24T01:00:00.000Z' }, firstDay: '2026-04-24' })
+    expect(out).toContain('the day the logs start')
   })
 })

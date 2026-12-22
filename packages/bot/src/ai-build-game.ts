@@ -1,12 +1,10 @@
 // game-data context block: card/monster/hero/tag/day/effect lookups plus per-card
 // patch deltas, assembled for whatever entities the query resolved to.
 import * as store from './store'
-import * as db from './db'
 import { getPatchInfo } from './patch'
 import { OVERLAY, isOverlayFresh, resolvePatch, getCardChange, getHeroChanges } from './patch-notes'
 import { merchantFacts } from '@bazaarinfo/shared'
 import { serializeCard, serializeMonster, type ResolvedEntities } from './ai-query'
-import { stripChatMessage } from './ai-build-chat'
 
 // --- game context builder ---
 
@@ -120,13 +118,6 @@ export function buildGameContext(entities: ResolvedEntities, channel?: string): 
       } else {
         sections.push(`Items with ${entities.effects.join('/')}: ${effectResults.map((c) => c.Title).join(', ')}`)
       }
-    }
-  }
-
-  if (entities.chatQuery && channel) {
-    const hits = db.searchChatFTS(channel, `"${entities.chatQuery}"`, 10)
-    if (hits.length > 0) {
-      sections.push(`Chat search "${entities.chatQuery}":\n${hits.map((h) => `[${h.created_at}] ${h.username.replace(/[:\n]/g, '')}: ${stripChatMessage(h.message)}`).join('\n')}`)
     }
   }
 

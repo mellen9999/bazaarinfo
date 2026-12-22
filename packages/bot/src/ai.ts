@@ -386,7 +386,9 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   const quoteAsk = isQuoteAsk(ctx.displayQuery ?? query, ctx.channel)
   const recallNeed = quoteAsk ? null : planRecallPrefetch(query, ctx.channel, ctx.user)
   const [history, drawn] = await Promise.all([
-    recallNeed ? prefetchHistory(ctx.channel, recallNeed) : null,
+    // a chat-wide count is a background job (a cold term takes ~5s) and a cold ranking is computed
+    // live: room to wait for them — a late exact count beats "can't count it right now"
+    recallNeed ? prefetchHistory(ctx.channel, recallNeed, recallNeed.footprint ? 6_000 : recallNeed.topChatters ? 3_500 : undefined) : null,
     quoteAsk ? drawQuote(ctx.channel, ctx.displayQuery ?? query) : null,
   ])
   if (drawn) log(`ai: quote draw ${drawn.quote ? `${drawn.quote.user} ${drawn.quote.at.slice(0, 10)}` : 'none'}${drawn.wanted ? ` (from ${drawn.wanted})` : ''}`)

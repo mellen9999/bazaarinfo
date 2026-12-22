@@ -3,11 +3,11 @@
 import * as db from './db'
 import { getSummary } from './chatbuf'
 import { formatAge } from './ai-cache'
-import { buildFTSQuery, buildFTSQueryLoose, buildChatRecallFTS, findReferencedUser, RECALL_INTENT, parseChatTimeWindow } from './ai-query'
+import { buildFTSQuery, buildFTSQueryLoose, buildChatRecallFTS, findReferencedUser, RECALL_INTENT, parseChatTimeWindow, parseChatDay } from './ai-query'
 import { isPastaRecall, findChatPasta, pastaText, pastaKeywords } from './pasta'
 import { stripChatMessage } from './ai-build-chat'
 import { isTitleQuery } from './channel-title'
-import { hslogsEnabled } from './hslogs'
+import { hslogsEnabled, BOT_LOGINS } from './hslogs'
 import { mergeHistory, normText, localTs, localPastaSatisfies, type HistoryNeed, type RemoteHistory } from './hslogs-context'
 
 // --- timeline builder ---
@@ -167,6 +167,24 @@ function windowPastaNeed(query: string, channel: string): HistoryNeed['windowPas
 const dayAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
 const isoZ = (localTs: string) => localTs.replace(' ', 'T') + '.000Z'
 
+// "who chats the most here", "top 5 chatters this month", "biggest yapper ever"
+const CHATTER_RANK_RE = /\b(?:who (?:chats|talks|types|yaps|spams|messages) the most|chattiest|most (?:active|talkative) (?:chatters?|people|viewers?)|most messages|top \d{0,2} ?(?:chatters?|yappers?)|biggest (?:chatters?|yappers?)|(?:chatters?|yappers?) leaderboard)\b/i
+
+/** the window a chatter-ranking ask is about, in heatsync's buckets; null when it isn't one */
+export function chatterRankWindow(query: string): 7 | 30 | 90 | 'all' | null {
+  if (!CHATTER_RANK_RE.test(query)) return null
+  const q = query.toLowerCase()
+  if (/\b(?:today|tonight|this stream|(?:this|past|last) week|weekly)\b/.test(q)) return 7
+  if (/\b(?:(?:this|past|last) month|monthly)\b/.test(q)) return 30
+  if (/\b(?:90 days|(?:3|three) months|quarter)\b/.test(q)) return 90
+  return 'all'
+}
+
+// "how many times has chat said KEKW", "when did anyone first say lollipop"
+const CHAT_WIDE_COUNT_RE = /\b(?:how (?:many times|often)|count|first (?:time )?(?:say|said|typed)|first person to (?:say|type))\b/i
+
+const dayAgo0 = (iso: string) => new Date(Date.parse(iso) - 86_400_000).toISOString().slice(0, 10)
+
 /**
  * what buildChatRecall would ask heatsync for, decided from the same gates, or null when
  * recall won't run / local already answers (so non-recall replies pay zero latency).
@@ -185,9 +203,13 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
     return localPastaSatisfies(query, channel) ? null : { pasta: query }
   }
 
+  const rank = chatterRankWindow(query)
+  if (rank) return { topChatters: rank }
+
   const at = query.match(/@([a-zA-Z0-9_]+)/)?.[1]?.toLowerCase()
   const timeWindow = parseChatTimeWindow(query)
-  if (!RECALL_INTENT.test(query) && !at && !timeWindow) return null
+  const day = parseChatDay(query)
+  if (!RECALL_INTENT.test(query) && !at && !timeWindow && !day) return null
 
   const need: HistoryNeed = {}
   const floor = db.getOldestChatTs(channel)
@@ -200,12 +222,19 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
   }
   if (!user && asker && FIRST_PERSON_RE.test(query)) user = asker.toLowerCase()
 
+  // one specific day: local answers it outright unless the day is at or past its edge
+  if (day) {
+    if (floor && day > floor.slice(0, 10)) return null
+    return { day, ...(user ? { user } : {}) }
+  }
+
   if (!user) {
+    const term = CHAT_WIDE_COUNT_RE.test(query) ? countWord(query)?.[1]?.trim() : undefined
+    if (term) need.footprint = term
     if (PASTA_INTENT_RE.test(query)) need.windowPastas = windowPastaNeed(query, channel)
     const fts = buildChatRecallFTS(query, '')
-    if (!fts) return null
-    need.content = fts.replace(/["()*]|\b(?:OR|AND|NOT)\b/g, ' ').replace(/\s+/g, ' ').trim()
-    return need.content || need.windowPastas ? need : null
+    if (fts) need.content = fts.replace(/["()*]|\b(?:OR|AND|NOT)\b/g, ' ').replace(/\s+/g, ' ').trim()
+    return need.content || need.windowPastas || need.footprint ? need : null
   }
   need.user = user
 
@@ -221,7 +250,14 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
         need.words = { term: word, from, to: isoZ(horizon) }
       } else if (!horizon) need.words = { term: word, from }
     }
-    return need.profiles || need.words ? need : null
+    // the message total: heatsync counts the whole days before local's edge, local the rest
+    if (timeWindow.sinceExpr !== null && floor) {
+      const days = Number(timeWindow.sinceExpr.match(/-(\d+) days/)?.[1] ?? 0)
+      const from = dayAgo(days).slice(0, 10)
+      const to = dayAgo0(isoZ(floor))
+      if (from <= to) need.userCount = { from, to }
+    }
+    return need.profiles || need.words || need.userCount ? need : null
   }
 
   if (WANTS_OLDEST_RE.test(query)) need.userOldest = true
@@ -234,28 +270,80 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
   return need
 }
 
+function buildChatterRank(window: 7 | 30 | 90 | 'all', channel: string, remote?: RemoteHistory | null): string {
+  const label = window === 'all' ? 'all time' : `last ${window} days`
+  const rows = remote?.topChatters?.filter((c) => c && typeof c.username === 'string' && typeof c.messages === 'number')
+  if (rows?.length) {
+    return `Top chatters in #${channel} (${label}, real message counts — use these, never others):\n${rows.map((c, i) => `${i + 1}. ${c.username} ${c.messages.toLocaleString('en-US')} msgs`).join('\n')}`
+  }
+  // heatsync unreachable: the local 30 days, said as exactly that
+  const bot = (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()
+  const local = db.getChannelRegulars(channel, 15).filter((c) => c.username !== bot && !BOT_LOGINS.has(c.username)).slice(0, 10)
+  if (!local.length) return `Top chatters: couldn't pull the ranking right now. say so; never make one up.`
+  const scope = window === 30 ? 'last 30 days, real message counts' : `only the last 30 days could be read right now, not ${label} — say so`
+  return `Top chatters in #${channel} (${scope}):\n${local.map((c, i) => `${i + 1}. ${c.username} ${c.msgs.toLocaleString('en-US')} msgs`).join('\n')}`
+}
+
+function buildChatWideCount(query: string, remote?: RemoteHistory | null): string {
+  if (!CHAT_WIDE_COUNT_RE.test(query)) return ''
+  const term = countWord(query)?.[1]?.trim()
+  if (!term) return ''
+  const f = remote?.footprint
+  if (!f || typeof f.count !== 'number') return `Chat-wide count for "${term}": no exact number right now. say so; never guess one.`
+  const firstDay = f.first_seen?.slice(0, 10)
+  const first = !firstDay ? '' : firstDay === remote?.firstDay ? `, already there on ${firstDay}, the day the logs start (older use isn't logged)` : `, first on ${firstDay}`
+  return `Chat-wide "${term}" (whole channel history, exact): said ${f.count.toLocaleString('en-US')} times by ${f.distinct_users.toLocaleString('en-US')} chatters${first}.`
+}
+
+const DAY_LINES = 12
+function buildDayRecall(day: string, channel: string, user: string | null, remote?: RemoteHistory | null): string {
+  const bot = (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()
+  const local = db.getChatOnDay(channel, day, 400, user ?? undefined)
+  const rows = mergeHistory(local, remote?.day, { oldestFirst: true })
+    .filter((r) => !BOT_LOGINS.has(r.username.toLowerCase()) && r.username.toLowerCase() !== bot && !/^[!/]/.test(r.message.trim()) && r.message.trim().length >= 6)
+  const who = user ? ` from ${user}` : ''
+  if (!rows.length) {
+    if (remote?.firstDay && day < remote.firstDay) return `Chat on ${day}: the logs only go back to ${remote.firstDay}. say that; never invent lines.`
+    const asked = remote?.day !== undefined || local.length > 0
+    return asked
+      ? `Chat on ${day}: nothing logged${who} that day. say so plainly; never invent lines.`
+      : `Chat on ${day}: couldn't pull that day right now. say so; never invent lines.`
+  }
+  // spread across the day: a stream's opening minutes are not the day
+  const pick = rows.length <= DAY_LINES ? rows : Array.from({ length: DAY_LINES }, (_, i) => rows[Math.floor((i * rows.length) / DAY_LINES)])
+  const lines = pick.map((r) => `[${r.created_at.slice(11, 16)}] ${r.username}: ${stripChatMessage(r.message).slice(0, 160)}`)
+  let text = `Chat on ${day}${who} (real logged lines, UTC, ${rows.length} read — answer from these, never invent):\n${lines.join('\n')}`
+  if (text.length > 1400) text = text.slice(0, 1400)
+  return text
+}
+
 export function buildChatRecall(query: string, channel: string, asker?: string, remote?: RemoteHistory | null): string {
   // recite an existing chat pasta verbatim — must run before the generic recall gate,
   // which misses "remind me of the X copypasta" (no time window / @mention / recall verb)
   if (isPastaRecall(query)) return buildPastaRecall(query, channel, remote)
+  const rank = chatterRankWindow(query)
+  if (rank) return buildChatterRank(rank, channel, remote)
 
   const hasMention = /@[a-zA-Z0-9_]+/.test(query)
   const hasIntent = RECALL_INTENT.test(query)
   const timeWindow = parseChatTimeWindow(query)
   // any recall signal counts as entry — time-window alone catches "yesterday's pasta"
-  if (!hasIntent && !hasMention && !timeWindow) return ''
+  if (!hasIntent && !hasMention && !timeWindow && !parseChatDay(query)) return ''
 
   let user = findReferencedUser(query, channel, remote)
   // first-person pronouns ("i sent you", "my messages", "me") → asker is the target
   if (!user && asker && FIRST_PERSON_RE.test(query)) {
     user = asker.toLowerCase()
   }
-  if (!user) return buildContentRecall(query, channel, timeWindow, remote)
+  const day = parseChatDay(query)
+  if (day) return buildDayRecall(day, channel, user, remote)
+  if (!user) return [buildChatWideCount(query, remote), buildContentRecall(query, channel, timeWindow, remote)].filter(Boolean).join('\n')
 
   if (COUNT_INTENT_RE.test(query) && timeWindow) {
     const local = db.countUserMessages(user, channel, timeWindow.sinceExpr)
     // all-time only: the remote profile has no windowed total. never lower the local count.
-    const totalMsgs = timeWindow.sinceExpr === null ? Math.max(local, remote?.profiles?.get(user)?.messages ?? 0) : local
+    // windowed: heatsync's whole days before local's edge + local after it (no overlap)
+    const totalMsgs = timeWindow.sinceExpr === null ? Math.max(local, remote?.profiles?.get(user)?.messages ?? 0) : local + (remote?.userCount ?? 0)
     const wordMatch = countWord(query)
     let statsLine = `${user} stats (${timeWindow.label.replace(/'s?$/, '')}): ${totalMsgs} total messages`
     if (wordMatch) {
