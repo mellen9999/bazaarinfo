@@ -923,9 +923,9 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         // fire-and-forget memo + fact extraction (force both on identity requests)
         maybeExtractFacts(ctx.user, loggedQuery, result.text, isRememberReq).catch(() => {})
         if (isRememberReq) {
-          setTimeout(() => maybeUpdateMemo(ctx.user!, true).catch(() => {}), 3_000)
+          setTimeout(() => maybeUpdateMemo(ctx.user!, true, ctx.channel).catch(() => {}), 3_000)
         } else {
-          maybeUpdateMemo(ctx.user).catch(() => {})
+          maybeUpdateMemo(ctx.user, false, ctx.channel).catch(() => {})
         }
         return result
       }

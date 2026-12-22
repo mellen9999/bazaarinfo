@@ -2,10 +2,11 @@
 // trivia and for any game that needs true things about a real person (person-facts.ts). its
 // own module so both can read it without the trivia command's import graph.
 import * as db from './db'
-import { findEmote, isExactEmote } from './emotes'
+import { findEmote } from './emotes'
 import { userStandingLine } from './ai-build-user'
 import { getChannelSnapshotLine } from './twitch-profile'
-import { localTs, normText, type HistoryNeed, type RemoteHistory } from './hslogs-context'
+import { localTs, type HistoryNeed, type RemoteHistory } from './hslogs-context'
+import { chatSample, SAMPLE_WANT, THIN_LOCAL } from './chat-sample'
 
 // the emote a chatter spams most — their signature. a regular who watches them KNOWS
 // this, so it makes the fairest, most-fun person-trivia question. counted exactly (the
@@ -32,11 +33,8 @@ function signatureEmote(messages: string[]): string | null {
 // sample, not a users-table row, so a chat-only regular (never runs a command) still counts.
 // profile + a whole-history sample always; a lapsed regular has few local lines (30d window),
 // so also pull their newest older lines to ground the recent part
-const SAMPLE_WANT = 80
-const THIN_LOCAL = 20
 const SPREAD_WANT = 20
 const RECENT_KEEP = 12
-const OLDER_KEEP = 15
 const PEAK_MIN_LOCAL = 20
 export function personNeed(user: string, channel: string): HistoryNeed {
   // always: a sample from across their whole history, not just the 30 days local keeps
@@ -54,36 +52,8 @@ export function personNeed(user: string, channel: string): HistoryNeed {
 
 const PERSON_ITEM_MIN_LOOKUPS = 3
 
-// a line a question can be built on: 3+ real words, not a bare emote or zalgo noise
-// (the signature emote is counted on its own, from every line)
-function wordy(m: string): boolean {
-  if ((m.match(/\p{M}/gu)?.length ?? 0) > m.length * 0.2) return false
-  return m.split(/\s+/).filter((w) => /\p{L}{2,}/u.test(w) && !isExactEmote(w)).length >= 3
-}
-
 export function buildPersonDossier(username: string, channel: string, remote?: RemoteHistory | null): string | null {
-  const msgs = db.getUserMessages(username, channel, SAMPLE_WANT)
-  // thin local sample: top up with older remote lines (local first, deduped by text)
-  if (msgs.length < THIN_LOCAL && remote?.userRecent) {
-    const seen = new Set(msgs.map(normText))
-    for (const r of remote.userRecent) {
-      if (msgs.length >= SAMPLE_WANT) break
-      if (typeof r?.message !== 'string') continue
-      const k = normText(r.message)
-      if (!k || seen.has(k)) continue
-      seen.add(k)
-      msgs.push(r.message)
-    }
-  }
-  const usable = (m: string) => m.length > 0 && m.length <= 120 && !m.startsWith('!')
-  const recent = msgs.map((m) => m.replace(/\n/g, ' ').trim()).filter(usable)
-  // their older lines, from across their whole history, dated so a question can say "back in june"
-  const recentKeys = new Set(recent.map(normText))
-  const older = (remote?.userSpread ?? [])
-    .filter((r) => typeof r?.message === 'string' && typeof r.timestamp === 'string')
-    .map((r) => ({ at: r.timestamp.slice(0, 7), m: r.message.replace(/\n/g, ' ').trim() }))
-    .filter((r) => usable(r.m) && wordy(r.m) && !recentKeys.has(normText(r.m)))
-    .slice(0, OLDER_KEEP)
+  const { msgs, recent, older } = chatSample(username, channel, remote)
   const sample = recent.slice(0, older.length ? RECENT_KEEP : 25)
   const facts = db.getUserFacts(username, 6)
   if (facts.length === 0 && sample.length + older.length < 6) return null // too thin to be fair

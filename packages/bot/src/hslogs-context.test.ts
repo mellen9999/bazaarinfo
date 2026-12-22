@@ -572,11 +572,12 @@ const { chatterRankWindow } = await import('./ai-build-recall')
 const { parseChatDay } = await import('./ai-query')
 const { STANDINGS_RE } = await import('./ai-build')
 
+const pushChat = (u: string, m: string, ago: string) => {
+  db.logChat('c', u, m); db.flushWrites()
+  db.getDb().run(`UPDATE chat_messages SET created_at = datetime('now', '${ago}') WHERE message = ?`, [m])
+}
+
 describe('every kind of history ask reaches heatsync', () => {
-  const pushChat = (u: string, m: string, ago: string) => {
-    db.logChat('c', u, m); db.flushWrites()
-    db.getDb().run(`UPDATE chat_messages SET created_at = datetime('now', '${ago}') WHERE message = ?`, [m])
-  }
 
   it('top chatters: their own window, not the trivia standings', () => {
     expect(chatterRankWindow('who chats the most here')).toBe('all')
@@ -645,5 +646,47 @@ describe('a first sighting on the archive\'s first day is not "first ever"', () 
   it('says the logs start there', () => {
     const out = buildChatRecall('how many times has chat said Kreygasm', 'c', 'x', { footprint: { term: 'Kreygasm', count: 322, distinct_users: 149, first_seen: '2026-04-24T01:00:00.000Z' }, firstDay: '2026-04-24' })
     expect(out).toContain('the day the logs start')
+  })
+})
+
+describe('tenure and windowless counts read the whole history', () => {
+  const p = (messages: number) => new Map([['bob', { exists: true, username: 'bob', first_seen: '2026-04-26', last_seen: '2026-12-22', messages, active_days: 225 }]])
+  it('a tenure ask about the asker or an @name fetches their profile, even with no recall words', () => {
+    withKey()
+    expect(planRecallPrefetch('how long have i been chatting here', 'c', 'bob')).toEqual({ profiles: ['bob'] })
+    expect(planRecallPrefetch('am i a regular', 'c', 'bob')).toEqual({ profiles: ['bob'] })
+    expect(planRecallPrefetch('is @alice new here', 'c', 'bob')).toEqual({ profiles: ['alice'] })
+    expect(planRecallPrefetch('how long has the patch been out', 'c', 'bob')?.profiles).toBeUndefined()
+  })
+  it('renders the real span and count, local as the floor', () => {
+    pushChat('bob', 'a line from today', '-0 days')
+    const out = buildChatRecall('how long have i been chatting here', 'c', 'bob', { profiles: p(15515) })
+    expect(out).toContain('first message 2026-04-26')
+    expect(out).toContain('15,515 messages over 225 active days')
+    expect(buildChatRecall('how long have i been chatting here', 'c', 'bob', null)).toContain('never call that their first message ever')
+    expect(buildChatRecall('is @ghost a regular', 'c', 'bob', { profiles: new Map([['ghost', { exists: false, username: 'ghost', first_seen: null, last_seen: null, messages: 0, active_days: 0 }]]) })).toContain('no chat logged')
+  })
+  it('"how many messages have i sent" is an all-time count, not a text search', () => {
+    withKey()
+    const need = planRecallPrefetch('how many messages have i sent', 'c', 'bob')
+    expect(need?.profiles).toEqual(['bob'])
+    expect(need?.userSearch).toBeUndefined()
+    expect(buildChatRecall('how many messages have i sent', 'c', 'bob', { profiles: p(15515) })).toContain('15515 total messages')
+    expect(planRecallPrefetch('how often did i say kekw', 'c', 'bob')?.words?.term).toBe('kekw')
+  })
+})
+
+const { memoChatLines } = await import('./ai-background')
+describe('memo chat lines', () => {
+  it('mixes whole-history lines with recent ones, local only without a key', async () => {
+    pushChat('bob', 'i always go weapons on vanessa', '-1 days')
+    expect(await memoChatLines('bob', 'c')).toEqual(['i always go weapons on vanessa'])
+    withKey()
+    impl = async (url) => url.includes('/profile')
+      ? profile(900, '2026-05-01T00:00:00.000Z')
+      : ok([row('bob', 'back in may i mained pygmalien every run', '2026-05-03T10:00:00.000Z')])
+    const lines = await memoChatLines('bob', 'c')
+    expect(lines).toContain('back in may i mained pygmalien every run')
+    expect(lines).toContain('i always go weapons on vanessa')
   })
 })

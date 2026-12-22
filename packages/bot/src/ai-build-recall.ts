@@ -146,6 +146,39 @@ function buildContentRecall(query: string, channel: string, timeWindow: ReturnTy
 const FIRST_PERSON_RE = /\b(i\s|my\s|me\b|i'v?e?\b|myself)\b/i
 const COUNT_INTENT_RE = /\b(how many|how often|count|times|frequently|frequency)\b/i
 const WANTS_OLDEST_RE = /\b(earliest|first|oldest)\b/i
+const MSG_TOTAL_RE = /\b(?:messages?|msgs?|chatted|typed|talked)\b/i
+// "how long have i been chatting here", "am i a regular", "is @bob new here", "how active is bob"
+const CHAT_TENURE_RE = /\b(?:how long (?:have|has|did) (?:i|@?\w+) (?:been )?(?:chatt?(?:ing|ed)|here|around|in (?:this )?chat|watching|a regular)|since when (?:have|has|did) (?:i|@?\w+) (?:been )?(?:chatt?(?:ing|ed)?|here|around)|(?:am i|is @?\w+) (?:a )?(?:regular|new (?:here|to (?:this )?chat)|newbie|lurker)|how active (?:am i|is @?\w+)(?: (?:here|in chat))?)\b/i
+
+// a count ask with no window ("how many messages have i sent", "how often did i say kekw") is all-time
+function countWindow(query: string): { sinceExpr: string | null; label: string } | null {
+  const w = parseChatTimeWindow(query)
+  if (w || !COUNT_INTENT_RE.test(query)) return w
+  return countWord(query) || MSG_TOTAL_RE.test(query) ? { sinceExpr: null, label: 'All-time' } : null
+}
+
+/** who a tenure ask is about: an @name / known chatter, else the asker on "i"/"me" */
+function tenureTarget(query: string, channel: string, asker?: string, remote?: RemoteHistory | null): string | null {
+  if (!CHAT_TENURE_RE.test(query)) return null
+  const at = query.match(/@([a-zA-Z0-9_]+)/)?.[1]?.toLowerCase()
+  const bot = (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()
+  const user = findReferencedUser(query, channel, remote) ?? (at && at !== bot ? at : null)
+  if (user) return user
+  return asker && FIRST_PERSON_RE.test(query) ? asker.toLowerCase() : null
+}
+
+// how long and how much someone has chatted here: heatsync's whole history, local as the floor
+function buildTenure(user: string, channel: string, remote?: RemoteHistory | null): string {
+  const rp = remote?.profiles?.get(user)
+  const local = db.getUserChatProfile(user, channel)
+  if (rp?.exists && rp.first_seen) {
+    const msgs = Math.max(rp.messages, local?.messages ?? 0)
+    const last = rp.last_seen ? `, last chatted ${rp.last_seen}` : ''
+    return `${user} in #${channel}'s chat (whole log history, real): first message ${rp.first_seen}, ${msgs.toLocaleString('en-US')} messages over ${rp.active_days} active days${last}. the logs only reach back so far, so a first message from when logging began may not be their true first.`
+  }
+  if (local) return `${user} in #${channel}'s chat: ${local.messages} messages in the last ${db.RETENTION_DAYS.chat} days, first one ${local.firstSeen.slice(0, 10)} — only the recent days could be read, so never call that their first message ever.`
+  return rp && !rp.exists ? `${user} has no chat logged in #${channel} — say so plainly.` : ''
+}
 
 function countWord(query: string): RegExpMatchArray | null {
   return query.match(/(?:say|said|type|typed|wrote|write|mention|spam)\s+["']?([^"'?,!.]+)["']?/i)
@@ -205,6 +238,8 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
 
   const rank = chatterRankWindow(query)
   if (rank) return { topChatters: rank }
+  const tenure = tenureTarget(query, channel, asker)
+  if (tenure) return { profiles: [tenure] }
 
   const at = query.match(/@([a-zA-Z0-9_]+)/)?.[1]?.toLowerCase()
   const timeWindow = parseChatTimeWindow(query)
@@ -238,12 +273,13 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
   }
   need.user = user
 
-  if (COUNT_INTENT_RE.test(query) && timeWindow) {
-    if (timeWindow.sinceExpr === null) (need.profiles ??= []).push(user)
+  const countWin = COUNT_INTENT_RE.test(query) ? countWindow(query) : null
+  if (countWin) {
+    if (countWin.sinceExpr === null) (need.profiles ??= []).push(user)
     const word = countWord(query)?.[1]?.trim()
     if (word) {
       const horizon = db.getUserMessagesOldest(user, channel, 1)[0]?.created_at
-      const days = timeWindow.sinceExpr ? Number(timeWindow.sinceExpr.match(/-(\d+) days/)?.[1] ?? 0) : null
+      const days = countWin.sinceExpr ? Number(countWin.sinceExpr.match(/-(\d+) days/)?.[1] ?? 0) : null
       const from = days === null ? undefined : dayAgo(days)
       // window reaches before the oldest local row: the remote count covers that gap only
       if (horizon && (from === undefined || from < isoZ(horizon))) {
@@ -251,8 +287,8 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
       } else if (!horizon) need.words = { term: word, from }
     }
     // the message total: heatsync counts the whole days before local's edge, local the rest
-    if (timeWindow.sinceExpr !== null && floor) {
-      const days = Number(timeWindow.sinceExpr.match(/-(\d+) days/)?.[1] ?? 0)
+    if (countWin.sinceExpr !== null && floor) {
+      const days = Number(countWin.sinceExpr.match(/-(\d+) days/)?.[1] ?? 0)
       const from = dayAgo(days).slice(0, 10)
       const to = dayAgo0(isoZ(floor))
       if (from <= to) need.userCount = { from, to }
@@ -323,6 +359,8 @@ export function buildChatRecall(query: string, channel: string, asker?: string, 
   if (isPastaRecall(query)) return buildPastaRecall(query, channel, remote)
   const rank = chatterRankWindow(query)
   if (rank) return buildChatterRank(rank, channel, remote)
+  const tenure = tenureTarget(query, channel, asker, remote)
+  if (tenure) return buildTenure(tenure, channel, remote)
 
   const hasMention = /@[a-zA-Z0-9_]+/.test(query)
   const hasIntent = RECALL_INTENT.test(query)
@@ -339,20 +377,21 @@ export function buildChatRecall(query: string, channel: string, asker?: string, 
   if (day) return buildDayRecall(day, channel, user, remote)
   if (!user) return [buildChatWideCount(query, remote), buildContentRecall(query, channel, timeWindow, remote)].filter(Boolean).join('\n')
 
-  if (COUNT_INTENT_RE.test(query) && timeWindow) {
-    const local = db.countUserMessages(user, channel, timeWindow.sinceExpr)
+  const countWin = COUNT_INTENT_RE.test(query) ? countWindow(query) : null
+  if (countWin) {
+    const local = db.countUserMessages(user, channel, countWin.sinceExpr)
     // all-time only: the remote profile has no windowed total. never lower the local count.
     // windowed: heatsync's whole days before local's edge + local after it (no overlap)
-    const totalMsgs = timeWindow.sinceExpr === null ? Math.max(local, remote?.profiles?.get(user)?.messages ?? 0) : local + (remote?.userCount ?? 0)
+    const totalMsgs = countWin.sinceExpr === null ? Math.max(local, remote?.profiles?.get(user)?.messages ?? 0) : local + (remote?.userCount ?? 0)
     const wordMatch = countWord(query)
-    let statsLine = `${user} stats (${timeWindow.label.replace(/'s?$/, '')}): ${totalMsgs} total messages`
+    let statsLine = `${user} stats (${countWin.label.replace(/'s?$/, '')}): ${totalMsgs} total messages`
     if (wordMatch) {
       const searchWord = wordMatch[1].trim()
       // remote term-count covers only the span before the oldest local row, so no overlap
-      const wordCount = db.countUserWordUsage(user, channel, searchWord, timeWindow.sinceExpr) + (remote?.wordCount ?? 0)
+      const wordCount = db.countUserWordUsage(user, channel, searchWord, countWin.sinceExpr) + (remote?.wordCount ?? 0)
       statsLine += `, "${searchWord}" appears in ${wordCount} messages`
     }
-    const samples = db.getUserMessagesSince(user, channel, timeWindow.sinceExpr, 2000)
+    const samples = db.getUserMessagesSince(user, channel, countWin.sinceExpr, 2000)
     if (wordMatch && samples.length > 0) {
       const searchLower = wordMatch[1].trim().toLowerCase()
       const matching = samples.filter((m) => m.toLowerCase().includes(searchLower)).slice(-5)
