@@ -9,7 +9,7 @@ const ctx = await import('./hslogs-context')
 const { buildChatRecall, planRecallPrefetch } = await import('./ai-build-recall')
 const { findReferencedUser } = await import('./ai-query')
 const { isKnownChatter, planLorePrefetch, buildLoreDossier } = await import('./lore')
-const { personNeed, buildPersonDossier } = await import('./commands-trivia')
+const { personNeed, buildPersonDossier } = await import('./person-dossier')
 
 const realFetch = globalThis.fetch
 let calls: string[] = []
