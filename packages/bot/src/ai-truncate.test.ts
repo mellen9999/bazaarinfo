@@ -1,5 +1,5 @@
 import { test, expect, describe } from 'bun:test'
-import { repairTruncation, isStub, cutPageChrome, endsDangling } from './ai-truncate'
+import { repairTruncation, isStub, cutPageChrome, endsDangling, isWordSalad, cutDraftPrelude } from './ai-truncate'
 
 // hardCaps used in doAiCall, for reference: creative 400, game data 250, remember 120,
 // short 60, ordinary chat 150.
@@ -120,6 +120,17 @@ describe('cutPageChrome (live-log regressions)', () => {
     expect(cutPageChrome("2°C is 35.6°F Latest Anthropic says 'Claude Cowork' was nothing to do with it 2025-11-23 23:08:44 Reading Time: 2 minutes")).toBe('2°C is 35.6°F')
     expect(cutPageChrome("walls, a furnace array, or just block up your base entrance and go outside for once Sadeg Latest Flash News\nLoading...\nLoading...")).toBe('walls, a furnace array, or just block up your base entrance and go outside for once Sadeg')
   })
+  test('2026-12-22: a news header and a dumped markdown document', () => {
+    expect(cutPageChrome('the butler\'s diary got published, seven thousand pages, titled nothing happened, bestseller. Latest from Anthropic')).toBe('the butler\'s diary got published, seven thousand pages, titled nothing happened, bestseller.')
+    expect(cutPageChrome('checking unlucky overnight kripp work unlucky daily Crowge **4bytes\nDungeon Hunter: Crowning Evil for GBA - COMPLETE WALKTHROUGH SOLUTION ## Table of Contents\n1. [Introduction](#introduction)\n2. [Game Overview](#game-overview)')).toBe('checking unlucky overnight kripp work unlucky daily Crowge')
+  })
+  test('multi-line replies with no document in them untouched', () => {
+    for (const t of [
+      'friday night falls slow\nhypers gather, screens still glow\nmonday waits, unseen',
+      'top 8 pyg dilutes, cross-hero: 1. mak proboscis - slow weapon\n2. vanessa fan - dirt cheap',
+      'ranked #2 on the board, #1 is still kripp',
+    ]) expect(cutPageChrome(t)).toBeNull()
+  })
   test('chrome-only reply leaves a stub', () => {
     expect(cutPageChrome('yourself Latest')).toBe('yourself')
     expect(isStub(cutPageChrome('yourself Latest')!)).toBe(true)
@@ -133,6 +144,31 @@ describe('cutPageChrome (live-log regressions)', () => {
       'loading screens take forever on that build',
       'it dropped on 2026-11-04',
     ]) expect(cutPageChrome(t)).toBeNull()
+  })
+  test('word salad (live 2026-12-22)', () => {
+    for (const t of [
+      "it's kripp unlucky deep kripp, Silver kripp sweats kripp 450HP kripp day 3 kripp, recommend kripp.",
+      "soda kripp unlucky mayor, 300 kripp unlucky Trashtown's kripp. gets kripp unlucky by day kripp",
+      'kripp unlucky, wollip kripp unlucky horizontal, allday kripp unlucky forever.',
+      'wollip kripp unlucky me? kripp horizontal unlucky barely kripp. LICK',
+      'clanking fixed, kripp unlucky back, kripp unlucky all unlucky good now.',
+    ]) expect(isWordSalad(t)).toBe(true)
+  })
+  test('real replies are not word salad', () => {
+    for (const t of [
+      'LICK LICK LICK LICK LICK wollip, buried under it',
+      'kripp went 10 wins with kripp-style pyg, kripp approves of the build every time he plays it',
+      "mellen can patch my code all he wants, he can't un-ring the bell. the cat still doesn't exist bring it, mellen",
+      'YEA SHALL HE PLAY IT. for mellen hath only known BibleThump and professed ignorance proudly',
+      "wollip's still lounging, still unbothered, still getting licked with zero reciprocity LEROLERO",
+      'don blob, don blob, don blob. said comply ArnoldSmile',
+    ]) expect(isWordSalad(t, (w) => w === 'LICK')).toBe(false)
+  })
+  test('draft note ahead of the answer (live 2026-12-22)', () => {
+    expect(cutDraftPrelude('subbed vegan mascarpone (cashew/coconut-based), vegan ladyfingers, aquafaba instead of eggs, strong coffee, cocoa dust - solid swap list, no need to dig further. subbed cashew or coconut cream for mascarpone, aquafaba whipped up instead of eggs, vegan ladyfingers dunked in coffee, layer, cocoa on top, fridge overnight. useful enough for you?'))
+      .toBe('subbed cashew or coconut cream for mascarpone, aquafaba whipped up instead of eggs, vegan ladyfingers dunked in coffee, layer, cocoa on top, fridge overnight. useful enough for you?')
+    expect(cutDraftPrelude('solid list, no need to dig further.')).toBeNull()
+    expect(cutDraftPrelude('the wiki has it all, no reason to overthink it')).toBeNull()
   })
   test('dangling trail-off', () => {
     expect(endsDangling("Samantha's growth into something that outpaces human attachment and then just...")).toBe(true)

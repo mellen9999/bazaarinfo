@@ -83,17 +83,61 @@ export function isStub(text: string): boolean {
 
 // web-page chrome the model sometimes emits after (or instead of) its answer, with no search
 // anywhere near the call: "2°C is 35.6°F Latest Anthropic says… Reading Time: 2 minutes",
-// "…go outside for once Sadeg Latest Flash News Loading...", "yourself Latest". a capital
-// "Latest" glued on mid-sentence, loader text, read-time badges and log-style timestamps
-// never belong in a chat reply.
-const PAGE_CHROME = /(?<![.!?:]) Latest\b(?= [A-Z]|\s*$)|\bLoading\.\.\.|\bReading Time: \d+ min|\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\b/
+// "…go outside for once Sadeg Latest Flash News Loading...", "yourself Latest", "…bestseller.
+// Latest from Anthropic". a capital "Latest" glued on mid-sentence, loader text, read-time
+// badges and log-style timestamps never belong in a chat reply.
+const PAGE_CHROME = /(?<![.!?:]) Latest\b(?= [A-Z]|\s*$)|(?<=[.!?] )Latest from [A-Z]|\bLoading\.\.\.|\bReading Time: \d+ min|\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\b/
+// a whole markdown document dumped after the reply ("…Crowge **4bytes\nDungeon Hunter … ## Table
+// of Contents\n1. [Introduction](#introduction)", live 2026-12-22). a chat line has no headings
+// and no in-page anchors; the document starts at the line break before them.
+const DOC_DUMP = /(?:^|\s)#{2,6} \S|\]\(#[\w-]+\)/
 
 // the reply with everything from the first piece of page chrome on cut away, or null when
 // there was none. what's left may be a stub; the caller decides whether that's worth a retry.
 export function cutPageChrome(text: string): string | null {
+  const doc = DOC_DUMP.exec(text)
+  if (doc) {
+    const nl = text.indexOf('\n')
+    const at = nl >= 0 && nl < doc.index ? nl : doc.index
+    // a bold marker the dump opened on the reply's own line ("Crowge **4bytes") goes with it
+    return text.slice(0, at).replace(/\s*\*\*\S*$/, '').trim()
+  }
   const m = PAGE_CHROME.exec(text)
   if (!m) return null
   return text.slice(0, m.index).trim()
+}
+
+// words stapled through the whole reply: a vibe that swaps words in ("it's kripp unlucky deep
+// kripp, Silver kripp sweats kripp 450HP kripp day 3 kripp") or a model stuck in a loop. one
+// word 4+ times as a quarter of the reply, or two words repeated that make up 40% of it. a
+// rhetorical triple ("still lounging, still unbothered, still getting licked") is one word 3x
+// and stays legal; emotes (a LICK chant is a bit) and function words never count.
+const FUNCTION_WORDS = new Set(['the', 'and', 'you', 'that', 'this', 'for', 'with', 'but', 'not', 'are', 'was', 'his', 'her', 'its', 'they', 'them', 'all', 'one', 'can', 'just', 'has', 'have', 'who', 'what'])
+export function isWordSalad(text: string, isEmote: (w: string) => boolean = () => false): boolean {
+  const words = text.split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')).filter(Boolean)
+  if (words.length < 10) return false
+  const counts = new Map<string, number>()
+  for (const w of words) {
+    if (isEmote(w)) continue
+    const k = w.toLowerCase()
+    if (k.length < 3 || FUNCTION_WORDS.has(k)) continue
+    counts.set(k, (counts.get(k) ?? 0) + 1)
+  }
+  const repeats = [...counts.values()].filter((n) => n >= 2).sort((a, b) => b - a)
+  if (repeats[0] >= 4 && repeats[0] / words.length >= 0.25) return true
+  return repeats.length >= 2 && repeats.reduce((a, b) => a + b, 0) / words.length >= 0.4
+}
+
+// the model's notes to itself before the real answer, both shipped: "subbed vegan mascarpone,
+// aquafaba … - solid swap list, no need to dig further. subbed cashew or coconut cream for
+// mascarpone …" (live 2026-12-22, after a web search). everything through the note is the
+// draft; the answer after it stands alone. null when there's no note or nothing after it.
+const DRAFT_NOTE = /^[\s\S]{0,500}?\bno need to (?:dig|search|look|check|keep (?:digging|searching|looking))(?: any)?(?: further| more| deeper| again)?\b[^.!?]*[.!?]\s+(?=\S)/i
+export function cutDraftPrelude(text: string): string | null {
+  const m = DRAFT_NOTE.exec(text)
+  if (!m) return null
+  const rest = text.slice(m[0].length).trim()
+  return rest.split(/\s+/).length >= 4 ? rest : null
 }
 
 // a thought trailed off on purpose-looking dots after a word that can't end one: "Samantha's
