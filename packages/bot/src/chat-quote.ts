@@ -287,7 +287,7 @@ export function quoteGameLine(channel: string, query: string, now = Date.now()):
   if (!g || now - g.at >= GAME_TTL_MS) return ''
   const named = query.toLowerCase().split(/[^a-z0-9_]+/).some((w) => w === g.last.user || (w.length >= 3 && present(channel, now).includes(w)))
   if (!GUESS.test(query) && !named) return ''
-  return `\nQuote game: the last line you posted ("${g.last.message.slice(0, 80)}") was said by ${g.last.user} on ${g.last.at.slice(0, 10)}. judge [USER]'s guess against this.`
+  return `\nQuote game: the last line you posted ("${g.last.message.slice(0, 80)}") was said by ${g.last.user} on ${g.last.at.slice(0, 10)}. judge [USER]'s guess against this. no streaks or scores are kept for this game: never mention one.`
 }
 
 /** the drawn line, as the reply should carry it: missing words mean the model rewrote or swapped it */
@@ -306,3 +306,4 @@ export function quoteMissing(reply: string, context: string): string | null {
 }
 
 export function resetQuoteGames(): void { games.clear() }
+export function __setQuoteGameForTest(channel: string, last: Quote): void { games.set(channel, { last, seen: new Set(), at: Date.now(), room: false }) }

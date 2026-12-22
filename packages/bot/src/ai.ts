@@ -209,7 +209,8 @@ export async function aiRespond(query: string, ctx: AiContext): Promise<AiResult
   // "keep going", "more"…) are LEGITIMATELY repeated — each one extends the story with
   // new content — so they're exempt; otherwise the 3rd "continue" reads as spam and the
   // bot bails on an active bit.
-  const isContinue = CONTINUE_RE.test(query.trim())
+  // so are quote-game asks: every "another one" draws a fresh real line
+  const isContinue = CONTINUE_RE.test(query.trim()) || isQuoteAsk(ctx.displayQuery ?? query, ctx.channel)
   if (!isVip && !isContinue && isRepeatAbuse(ctx.user, query)) {
     log(`ai: repeat abuse from ${ctx.user}, dropping`)
     try { db.logAskMiss(ctx, ctx.displayQuery ?? query, 'repeat_abuse') } catch {}

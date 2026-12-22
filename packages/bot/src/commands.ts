@@ -3,6 +3,7 @@ import { remotePasta } from './hslogs-context'
 import { lastOp } from './lastop'
 import { formatItem, formatMonster, formatEvent, formatTagResults, formatDayResults, truncate } from '@bazaarinfo/shared'
 import * as store from './store'
+import { quoteGameLine } from './chat-quote'
 import * as db from './db'
 import { snapshotSchedule, resolveScheduleChannel } from './schedule-query'
 import { formatSchedule, formatLastStream, isScheduleQuery, isPastStreamQuery, withTitleOverride } from './schedule'
@@ -693,6 +694,8 @@ async function bazaarinfo(args: string, ctx: CommandContext): Promise<string | n
     // patch line (ai-build META_QUERY_RE) and answers authoritatively instead of fuzzy-matching
     // "new" to an item or dead-ending in "did you mean".
     || META_QUERY_RE.test(cleanArgs)
+    // a guess in a running quote game ("!b me", "!b dongblob") is the game, not an item
+    || (!!ctx.channel && !store.exact(cleanArgs.trim()) && quoteGameLine(ctx.channel, cleanArgs) !== '')
     || /\b(continue|extend|expand|write|make|create|do|say|tell|give|sing|rap|roast|rate|rank|compare|explain|describe|imagine|pretend|spam|repeat|copypasta|pasta)\b/i.test(cleanArgs)
 
   // conversational queries go straight to AI — no item lookup, no fallback cooldown

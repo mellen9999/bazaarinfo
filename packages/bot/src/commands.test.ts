@@ -8,6 +8,7 @@ import type { BazaarCard, TierName, Monster } from '@bazaarinfo/shared'
 process.env.AI_TRIVIA = '1'
 
 import { resetUserAiBudgetForTests, AI_CHANNELS } from './ai-cache'
+import { __setQuoteGameForTest, resetQuoteGames } from './chat-quote'
 import { isEnglishOnly, __resetEnglishOnlyForTest } from './english-only'
 
 // custom topics check the channel's real ai switch + key before generating. the trivia suites
@@ -3864,6 +3865,17 @@ describe('scaffolding is never logged as the user ask', () => {
     mockAiRespond.mockResolvedValueOnce({ text: 'ok', mentions: [] })
     await handleCommand('!b whats the meta', { user: 'u', channel: 'c' })
     expect(lastCtx().displayQuery).toBe('whats the meta')
+  })
+})
+
+describe('a running quote game', () => {
+  afterEach(() => resetQuoteGames())
+  it('"!b me" is a guess for the AI, not an item lookup', async () => {
+    __setQuoteGameForTest('qc', { user: 'mellen', message: 'but atm it feels awkward', at: '2026-08-13 10:00:00' })
+    mockAiRespond.mockResolvedValueOnce({ text: 'yep, it was you', mentions: [] })
+    mockSuggest.mockReturnValueOnce(['Submersible', 'Anemometer']).mockReturnValueOnce(['Submersible', 'Anemometer'])
+    expect(await handleCommand('!b me', { user: 'mellen', channel: 'qc' })).toContain('yep, it was you')
+    expect(mockAiRespond.mock.calls.at(-1)?.[0]).toBe('me')
   })
 })
 
