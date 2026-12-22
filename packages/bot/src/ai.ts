@@ -18,7 +18,7 @@ import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongCl
 import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, searchTools, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, SEARCH_FAILED_HINT } from './ai-search-gate'
 import { notify } from './notify'
 import { repairTruncation, isStub, cutPageChrome, endsDangling, isWordSalad, cutDraftPrelude } from './ai-truncate'
-import { getChannelGame, getAiCooldown, getGlobalAiCooldown, recordUsage, cbIsOpen, cbRecordSuccess, cbRecordFailure, AI_VIP, isAiChannelEnabled, AI_MAX_QUEUE, cacheExchange, aiQueueDepth, acquireAiSlot, incrementQueue, decrementQueue, isOverDailyCap, isRepeatAbuse, isUserOverDailyAiCap, USER_CAP_LINE, noteUserAiRequest, getChannelRecentResponses, isLiveStateKnown, isChannelLive } from './ai-cache'
+import { getChannelGame, getHotExchanges, getAiCooldown, getGlobalAiCooldown, recordUsage, cbIsOpen, cbRecordSuccess, cbRecordFailure, AI_VIP, isAiChannelEnabled, AI_MAX_QUEUE, cacheExchange, aiQueueDepth, acquireAiSlot, incrementQueue, decrementQueue, isOverDailyCap, isRepeatAbuse, isUserOverDailyAiCap, USER_CAP_LINE, noteUserAiRequest, getChannelRecentResponses, isLiveStateKnown, isChannelLive } from './ai-cache'
 import { buildSystemPrompt, buildUserMessage, isLowValue, isGameTerm, OTHER_GAME_RE, formatContextSummary } from './ai-context'
 import { maybeExtractFacts, maybeUpdateMemo } from './ai-background'
 import { hedged } from './ai-hedge'
@@ -33,6 +33,8 @@ import { findWrongRolls } from './dice'
 import { findWrongChance } from './chance'
 import { isEmote } from './emotes'
 import { isQuoteAsk, drawQuote, quoteLine, quoteMissing } from './chat-quote'
+import { factsGameSubject } from './person-facts'
+import { personNeed } from './person-dossier'
 import { clockCtx } from './ai-build'
 import { isHsRatingQuery, refreshHsIfNeeded } from './hs'
 import { isHsCardQuery, isHearthstoneCategory, refreshHsCardsIfNeeded } from './hs-cards'
@@ -384,11 +386,13 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   // actually run (planRecallPrefetch mirrors its gates), so other replies pay nothing
   // a random-quote ask draws one real line from the channel's whole history instead
   const quoteAsk = isQuoteAsk(ctx.displayQuery ?? query, ctx.channel)
-  const recallNeed = quoteAsk ? null : planRecallPrefetch(query, ctx.channel, ctx.user)
+  // a facts game about a chatter wants their whole history, the same sample person trivia reads
+  const factsWho = quoteAsk ? null : factsGameSubject(query, ctx.channel, getHotExchanges(ctx.user, ctx.channel))
+  const recallNeed = quoteAsk ? null : factsWho ? personNeed(factsWho, ctx.channel) : planRecallPrefetch(query, ctx.channel, ctx.user)
   const [history, drawn] = await Promise.all([
     // a chat-wide count is a background job (a cold term takes ~5s) and a cold ranking is computed
     // live: room to wait for them — a late exact count beats "can't count it right now"
-    recallNeed ? prefetchHistory(ctx.channel, recallNeed, recallNeed.footprint ? 6_000 : recallNeed.topChatters ? 3_500 : undefined) : null,
+    recallNeed ? prefetchHistory(ctx.channel, recallNeed, recallNeed.footprint ? 6_000 : recallNeed.topChatters || recallNeed.userSpread ? 3_000 : undefined) : null,
     quoteAsk ? drawQuote(ctx.channel, ctx.displayQuery ?? query) : null,
   ])
   if (drawn) log(`ai: quote draw ${drawn.quote ? `${drawn.quote.user} ${drawn.quote.at.slice(0, 10)}` : 'none'}${drawn.wanted ? ` (from ${drawn.wanted})` : ''}`)

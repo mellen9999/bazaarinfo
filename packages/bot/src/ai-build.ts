@@ -708,7 +708,7 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   const chatRecallLine = quote === undefined ? buildChatRecall(query, ctx.channel, ctx.user, history) : ''
 
   // a game that needs true things about a real chatter gets the real record, or a plain "none"
-  const personFactsLine = factsGameLine(query, ctx.channel, hot)
+  const personFactsLine = factsGameLine(query, ctx.channel, hot, history)
   // the drawn line, or — mid quote game — who said the last one, so a guess gets judged for
   // real. a facts game in play owns the turn: two game answers in one prompt cross threads
   const quoteText = quote ?? (personFactsLine || query.length > 100 ? '' : quoteGameLine(ctx.channel, query))

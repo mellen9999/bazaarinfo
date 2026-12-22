@@ -2,7 +2,7 @@
 // trivia and for any game that needs true things about a real person (person-facts.ts). its
 // own module so both can read it without the trivia command's import graph.
 import * as db from './db'
-import { findEmote } from './emotes'
+import { findEmote, isExactEmote } from './emotes'
 import { userStandingLine } from './ai-build-user'
 import { getChannelSnapshotLine } from './twitch-profile'
 import { localTs, normText, type HistoryNeed, type RemoteHistory } from './hslogs-context'
@@ -30,17 +30,20 @@ function signatureEmote(messages: string[]): string | null {
 // actually answer; hidden stats come last. returns null if the profile is too thin to make
 // a fair question, so the caller misses honestly instead of inventing. gated on the message
 // sample, not a users-table row, so a chat-only regular (never runs a command) still counts.
-// profile always; a lapsed regular has few local lines (30d window), so also pull their
-// newest older lines to ground the sample
+// profile + a whole-history sample always; a lapsed regular has few local lines (30d window),
+// so also pull their newest older lines to ground the recent part
 const SAMPLE_WANT = 80
 const THIN_LOCAL = 20
+const SPREAD_WANT = 20
+const RECENT_KEEP = 12
+const OLDER_KEEP = 15
 const PEAK_MIN_LOCAL = 20
 export function personNeed(user: string, channel: string): HistoryNeed {
-  const need: HistoryNeed = { profiles: [user] }
+  // always: a sample from across their whole history, not just the 30 days local keeps
+  const need: HistoryNeed = { profiles: [user], user, userSpread: SPREAD_WANT }
   try {
     if (db.getUserMessages(user, channel, THIN_LOCAL).length < THIN_LOCAL) {
       const floor = db.getOldestChatTs(channel)
-      need.user = user
       need.userRecent = true
       need.userRecentLimit = SAMPLE_WANT
       if (floor) need.before = floor.replace(' ', 'T') + '.000Z'
@@ -50,6 +53,13 @@ export function personNeed(user: string, channel: string): HistoryNeed {
 }
 
 const PERSON_ITEM_MIN_LOOKUPS = 3
+
+// a line a question can be built on: 3+ real words, not a bare emote or zalgo noise
+// (the signature emote is counted on its own, from every line)
+function wordy(m: string): boolean {
+  if ((m.match(/\p{M}/gu)?.length ?? 0) > m.length * 0.2) return false
+  return m.split(/\s+/).filter((w) => /\p{L}{2,}/u.test(w) && !isExactEmote(w)).length >= 3
+}
 
 export function buildPersonDossier(username: string, channel: string, remote?: RemoteHistory | null): string | null {
   const msgs = db.getUserMessages(username, channel, SAMPLE_WANT)
@@ -65,12 +75,18 @@ export function buildPersonDossier(username: string, channel: string, remote?: R
       msgs.push(r.message)
     }
   }
-  const sample = msgs
-    .map((m) => m.replace(/\n/g, ' ').trim())
-    .filter((m) => m.length > 0 && m.length <= 120 && !m.startsWith('!'))
-    .slice(0, 25)
+  const usable = (m: string) => m.length > 0 && m.length <= 120 && !m.startsWith('!')
+  const recent = msgs.map((m) => m.replace(/\n/g, ' ').trim()).filter(usable)
+  // their older lines, from across their whole history, dated so a question can say "back in june"
+  const recentKeys = new Set(recent.map(normText))
+  const older = (remote?.userSpread ?? [])
+    .filter((r) => typeof r?.message === 'string' && typeof r.timestamp === 'string')
+    .map((r) => ({ at: r.timestamp.slice(0, 7), m: r.message.replace(/\n/g, ' ').trim() }))
+    .filter((r) => usable(r.m) && wordy(r.m) && !recentKeys.has(normText(r.m)))
+    .slice(0, OLDER_KEEP)
+  const sample = recent.slice(0, older.length ? RECENT_KEEP : 25)
   const facts = db.getUserFacts(username, 6)
-  if (facts.length === 0 && sample.length < 6) return null // too thin to be fair
+  if (facts.length === 0 && sample.length + older.length < 6) return null // too thin to be fair
 
   const lines: string[] = []
   const sig = signatureEmote(msgs)
@@ -128,6 +144,7 @@ export function buildPersonDossier(username: string, channel: string, remote?: R
   }
   // their own messages — recurring words/topics the model can spot. last so persona leads.
   if (sample.length) lines.push(`recent messages:\n${sample.map((m) => `- ${m}`).join('\n')}`)
+  if (older.length) lines.push(`older messages, from across their whole history:\n${older.map((r) => `- [${r.at}] ${r.m}`).join('\n')}`)
 
   const text = lines.join('\n')
   return text.length >= 20 ? text : null

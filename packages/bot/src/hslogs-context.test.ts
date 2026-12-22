@@ -480,7 +480,7 @@ describe('older history keeps lore and person dossiers grounded', () => {
     expect(calls[0]).toContain('/pastas?')
   })
 
-  it('person: thin local → asks for 80 older lines before the local floor; plenty local → profile only', () => {
+  it('person: always a whole-history sample; thin local also asks for 80 older lines before the local floor', () => {
     db.logChat('c', 'lapsed', 'x one two three')
     db.flushWrites()
     const thin = personNeed('lapsed', 'c')
@@ -489,7 +489,24 @@ describe('older history keeps lore and person dossiers grounded', () => {
     expect(thin.before).toMatch(/Z$/)
     for (let i = 0; i < 25; i++) db.logChat('c', 'busy', `line ${i}`)
     db.flushWrites()
-    expect(personNeed('busy', 'c')).toEqual({ profiles: ['busy'] })
+    expect(personNeed('busy', 'c')).toEqual({ profiles: ['busy'], user: 'busy', userSpread: 20 })
+  })
+
+  it('a whole-history sample reads from points spread between first and last day', async () => {
+    withKey()
+    impl = async (url) => {
+      if (url.includes('/profile')) return ok({ exists: true, username: 'busy', first_seen: '2026-04-24', last_seen: '2026-12-22', messages: 9000, active_days: 200 })
+      const from = new URL(url).searchParams.get('from')!
+      return ok([row('busy', `said this around ${from.slice(0, 7)}`, from)])
+    }
+    const r = await ctx.prefetchHistory('c', { user: 'busy', userSpread: 20 }, 3000)
+    const months = new Set(r?.userSpread?.map((x) => x.timestamp.slice(0, 7)))
+    expect(months.size).toBeGreaterThanOrEqual(4) // five points across ~8 months, not one window
+    for (let i = 0; i < 25; i++) db.logChat('c', 'busy', `fresh line ${i}`)
+    db.flushWrites()
+    const d = buildPersonDossier('busy', 'c', r)
+    expect(d).toContain('older messages, from across their whole history')
+    expect(d).toMatch(/- \[2026-0[4-6]\] said this around/)
   })
 
   it('person: remote lines top up a thin sample so a lapsed regular still grounds', () => {

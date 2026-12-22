@@ -7,6 +7,7 @@
 import { findReferencedUser } from './ai-query'
 import { buildPersonDossier } from './person-dossier'
 import type { HotExchange } from './ai-cache'
+import type { RemoteHistory } from './hslogs-context'
 
 const FACTS_GAME = /\b(?:(?:two|2)[ -]truths?|truths?[ -]and[ -]a[ -]lie|(?:fun |random |personal )?facts? (?:about|on|of)\b|\w+ facts?\b(?= *(?:#|game|round|quiz))|guess the lie|pick the lie)/i
 // the bot's own game lines: "mellen fact #1: …", "two-truths-and-a-lie but with mellen facts"
@@ -28,11 +29,11 @@ export function factsGameSubject(query: string, channel: string, hot: HotExchang
 }
 
 /** context for a facts game: the real record, or the plain statement that there is none */
-export function factsGameLine(query: string, channel: string, hot: HotExchange[]): string {
+export function factsGameLine(query: string, channel: string, hot: HotExchange[], history?: RemoteHistory | null): string {
   const who = factsGameSubject(query, channel, hot)
   if (!who) return ''
   let dossier: string | null = null
-  try { dossier = buildPersonDossier(who, channel) } catch {}
+  try { dossier = buildPersonDossier(who, channel, history) } catch {}
   const rule = `the ONLY true things you know about ${who}. a "truth" must come from here; never present anything else about a real person as fact, and a game's lie must be clearly made up`
   return dossier
     ? `\nFacts about ${who} (${rule}):\n${dossier}`

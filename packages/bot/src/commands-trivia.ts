@@ -332,7 +332,8 @@ async function handleCustomTrivia(ctx: CommandContext, topic: string, suffix: st
     if (need) {
       // the fetch awaits: hold the slot so a second ask can't slip past the busy gate meanwhile
       customPending.add(channel)
-      try { history = await prefetchHistory(channel, need) } finally { customPending.delete(channel) }
+      // a whole-history sample is a few parallel reads: more room than a chat reply gets
+      try { history = await prefetchHistory(channel, need, 3_000) } finally { customPending.delete(channel) }
     }
     if (pm) person = pm[1]
     else if (mention && PERSON_CONNECTOR_RE.test(t)) person = mention

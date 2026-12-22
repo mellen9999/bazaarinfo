@@ -10,6 +10,8 @@ import { findChatPasta, pastaKeywords, pastaKeywordCoverage, type PastaHit } fro
 export const BUDGET_MS = 1500
 // headroom for the round trip, so a server-side walk ends before our own deadline
 const NET_MS = 400
+// how many random points a whole-history sample of one chatter reads from
+const SPREAD_POINTS = 5
 
 export interface HistoryNeed {
   pasta?: string // pasta query (only when local missed)
@@ -28,6 +30,7 @@ export interface HistoryNeed {
   topChatters?: 7 | 30 | 90 | 'all' // the channel's busiest chatters over that window
   userCount?: { from?: string; to: string } // `user`'s message total in a window older than local (whole UTC days)
   day?: string // one UTC day of chat (YYYY-MM-DD), `user`'s lines only when `user` is set
+  userSpread?: number // ~this many of `user`'s lines, from random points across their whole history
 }
 
 export interface RemoteHistory {
@@ -45,6 +48,7 @@ export interface RemoteHistory {
   userCount?: number
   day?: hs.LogRow[]
   firstDay?: string // the oldest day heatsync holds for this channel (YYYY-MM-DD)
+  userSpread?: hs.LogRow[] // oldest first
 }
 
 export interface HistRow { username: string; message: string; created_at: string }
@@ -201,6 +205,27 @@ export async function prefetchHistory(channel: string, need: HistoryNeed, budget
   if (need.windowPastas) run(async () => {
     const e = await hs.getPastas(channel, { ...need.windowPastas, min_repeats: 3, limit: 10, signal })
     if (e && !closed) out.windowPastas = e.data
+  })
+  if (user && need.userSpread) run(async () => {
+    // a person is their whole history, not their last month: sample from random points
+    // between their first and last day, a few lines at each
+    const p = await hs.getUserProfile(channel, user, signal)
+    if (!p?.exists || !p.first_seen || !p.last_seen || closed) return
+    const a = Date.parse(`${p.first_seen.slice(0, 10)}T00:00:00.000Z`)
+    const b = Date.parse(`${p.last_seen.slice(0, 10)}T23:59:59.999Z`)
+    if (!(b > a)) return
+    // twice what's wanted per point: emote-only lines get dropped downstream
+    const per = Math.ceil((need.userSpread! * 2) / SPREAD_POINTS)
+    const points = Array.from({ length: SPREAD_POINTS }, (_, i) => new Date(a + ((i + Math.random()) / SPREAD_POINTS) * (b - a)).toISOString())
+    const pages = await Promise.all(points.map((from) => hs.getUserMessages(channel, user, { from, order: 'old', limit: per, signal, budget_ms: left() })))
+    if (closed) return
+    const seen = new Set<string>()
+    const rows = pages.flatMap((pg) => pg?.data ?? []).filter((r) => {
+      if (!r || typeof r.message !== 'string' || typeof r.timestamp !== 'string') return false
+      const k = norm(r.message)
+      return !!k && !seen.has(k) && !!seen.add(k)
+    })
+    if (rows.length) out.userSpread = rows.sort((x, y) => (x.timestamp < y.timestamp ? -1 : 1))
   })
   if (need.topChatters) run(async () => {
     const e = await hs.getTopChatters(channel, need.topChatters!, 10, signal)
