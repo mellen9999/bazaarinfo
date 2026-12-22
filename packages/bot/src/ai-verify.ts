@@ -327,3 +327,66 @@ export function findFalseDenials(reply: string, context: string, cardsWithWord: 
   }
   return [...out]
 }
+
+// --- phrase fixation ---
+
+// a bit the bot latched onto: the same two-word phrase in reply after reply that nobody asked
+// for ("Dooley build" in 10 of 12 replies, live 2026-12-22). the prompt already forbids reusing a
+// phrase from the recent replies; prose doesn't hold, so this finds it. 3.4% of replies carried
+// one over 90 days. only content words count, so "it's still" never trips it.
+const FIX_STOP = new Set('the and but for its you your are not was with this that from like what who how get got does dont can will just still all out one has have had they them their there here then than now about over into some any too very really been being would could should when where why which while also only even much more most well back off yeah yes nah lol'.split(' '))
+const FIX_RECENT = 5
+const FIX_MIN_PRIOR = 2
+
+export function contentBigrams(text: string): string[] {
+  const w = text.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).map((x) => x.replace(/^'+|'+$/g, '').replace(/'s$/, '')).filter(Boolean) // "build's" is "build"
+  const out: string[] = []
+  for (let i = 0; i + 1 < w.length; i++) {
+    const a = w[i], b = w[i + 1]
+    if (a.length < 3 || b.length < 3 || FIX_STOP.has(a) || FIX_STOP.has(b)) continue
+    out.push(`${a} ${b}`)
+  }
+  return out
+}
+
+const stemPair = (g: string) => g.split(' ').map((w) => w.slice(0, 5)).join(' ')
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+// edit distance under a small cap: "don blob" is dongblob's nickname, not a tic
+function near(a: string, b: string, cap = 2): boolean {
+  if (Math.abs(a.length - b.length) > cap) return false
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    prev = cur
+  }
+  return prev[b.length] <= cap
+}
+
+/**
+ * a phrase the draft repeats from 2+ of the last few channel replies when neither the asker nor
+ * live chat is saying it — then it's the bot's tic, not the topic. every one found, [] when none.
+ * `recent` is oldest-first (getChannelRecentResponses); `chat` is the room's recent lines and
+ * `names` the logins in play (asker + recent chatters). never flags a chatter's name, a counted
+ * fact ("56 min left") or a recited quote/title — those repeat because the answer does.
+ */
+export function fixatedPhrases(draft: string, recent: string[], query: string, chat: string[], names: string[] = []): string[] {
+  const prior = recent.slice(-FIX_RECENT).map((r) => new Set(contentBigrams(r)))
+  if (prior.length < FIX_MIN_PRIOR) return []
+  const out: string[] = []
+  const topic = new Set([query, ...chat].flatMap(contentBigrams).map(stemPair))
+  const lower = draft.toLowerCase()
+  const quotedWords = new Set([...lower.matchAll(/["“]([^"”]+)["”]/g)].flatMap((m) => m[1].replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/)).filter((w) => w.length >= 3))
+  const logins = names.map(squash).filter((n) => n.length >= 4)
+  for (const g of new Set(contentBigrams(draft))) {
+    if (prior.filter((s) => s.has(g)).length < FIX_MIN_PRIOR) continue
+    if (topic.has(stemPair(g))) continue
+    if (g.split(' ').some((w) => quotedWords.has(w))) continue // touches a recited quote/title
+    if (new RegExp(`\\d\\s+${g}\\b`).test(lower)) continue // bigrams are [a-z0-9'] only: nothing to escape
+    if (/\d/.test(g)) continue // "d20 nat", a count: data, not a bit
+    if (logins.some((n) => near(squash(g), n) || g.split(' ').some((w) => w.length >= 4 && n.includes(squash(w))))) continue
+    out.push(g)
+  }
+  return out
+}

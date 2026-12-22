@@ -51,11 +51,10 @@ describe('isQuoteAsk', () => {
     'give me a motivational quote',
     'pick a random chatter',
     'what did mellen say earlier',
-    'another quote',
     'random hero',
   ])('stays quiet: %s', (a) => expect(q.isQuoteAsk(a, 'c')).toBe(false))
 
-  it('"another quote" only counts mid-game', async () => {
+  it('a bare "another one" only counts mid-game', async () => {
     db.logChat('c', 'bob', 'the lightning squares one shot you every time')
     db.flushWrites()
     await q.drawQuote('c', 'random quote from chat', first)
@@ -150,4 +149,13 @@ describe('quoteMissing', () => {
     expect(ctx).toContain('keep the author secret')
   })
   it('none found says so plainly', () => expect(q.quoteLine(null, 'bob')).toContain("never make one up"))
+})
+
+describe('"another quote" with no live game', () => {
+  it('is still a quote ask when it names a quote; a bare "another one" is not', () => {
+    expect(q.isQuoteAsk('another quote', 'nogame')).toBe(true)
+    expect(q.isQuoteAsk('next quote pls', 'nogame')).toBe(true)
+    expect(q.isQuoteAsk('another quote from the movie', 'nogame')).toBe(false)
+    expect(q.isQuoteAsk('another one', 'nogame')).toBe(false)
+  })
 })

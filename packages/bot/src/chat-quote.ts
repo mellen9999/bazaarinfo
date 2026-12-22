@@ -34,6 +34,10 @@ const RANDOM_QUOTE = new RegExp(String.raw`\b(?:random|any|some|pick|pull|grab|d
 const NAMED_QUOTE = new RegExp(String.raw`\b(?:random|any|some|pick|pull|grab|dig up|find|give)\b[^.?!]{0,30}\b${NOUN}\b\s+(?:from|of|by)\s+@?(\w{3,25})|\bquote (?:something|anything|a line)\b[^.?!]{0,10}?\b@?(\w{3,25}) (?:said|typed|wrote)\b`, 'i')
 // inside a running game: "another quote", "another one", "next", "one more"
 const ANOTHER = /^\W*(?:another(?: one| quote| line)?|next(?: one| quote)?|one more|again|more)\b[^.?!]{0,30}$/i
+// "another quote" names what it wants: a quote ask even when no game is live (a restart drops the
+// in-memory game, and the model then made up a "quote" from live chat and named its author)
+// "another quote from the movie" / "of shakespeare" is someone else's quote: only chat's own, or none named
+const ANOTHER_QUOTE = /^\W*(?:another|next|one more|more)\s+(?:random\s+)?(?:quotes?|log ?lines?|chat ?lines?)\b(?![^.?!]*\b(?:about|of|by|in)\b)(?![^.?!]*\bfrom\b(?!\s+(?:chat|the logs?|logs?)\b))[^.?!]{0,30}$/i
 
 interface Game { last: Quote; seen: Set<string>; at: number; room: boolean }
 const games = new Map<string, Game>()
@@ -48,7 +52,7 @@ export function quoteTarget(query: string): string | null {
 
 /** a random chat line is what's asked for (or another one, mid-game) */
 export function isQuoteAsk(query: string, channel: string, now = Date.now()): boolean {
-  if (RANDOM_QUOTE.test(query) || NAMED_QUOTE.test(query)) return true
+  if (RANDOM_QUOTE.test(query) || NAMED_QUOTE.test(query) || ANOTHER_QUOTE.test(query.trim())) return true
   const g = games.get(channel)
   return !!g && now - g.at < GAME_TTL_MS && ANOTHER.test(query.trim())
 }

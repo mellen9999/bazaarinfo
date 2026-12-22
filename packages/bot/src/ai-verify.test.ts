@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak } from './ai-verify'
+import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak, fixatedPhrases } from './ai-verify'
 import { POE2_STAT_WORDS } from './stat-words'
 
 const CARD = 'Game data:\nPumpkin (Vanessa, Medium) — Heal 30/45/60. Cooldown 7 seconds.\n---\n[USER]: what does pumpkin do'
@@ -229,5 +229,36 @@ describe('findUngroundedStats with poe2 vocabulary', () => {
   })
   it('the bazaar check is unchanged without the extra words', () => {
     expect(findUngroundedStats('gives +70 life', card)).toEqual([])
+  })
+})
+
+describe('fixatedPhrases — a bit the bot latched onto', () => {
+  // live 2026-12-22: "Dooley build" in 10 of 12 replies, never asked about
+  const recent = [
+    'patch him into eyeliner and a collar, and make him finish the Dooley build he won\'t talk about',
+    'too late, pet - the goth mommy voice stays till someone finishes mellen\'s Dooley build',
+    'mellen, obviously. collar\'s earned, not given yet, pet',
+  ]
+  it('flags a phrase from 2+ recent replies that nobody brought up', () => {
+    expect(fixatedPhrases('normal costs extra, pet. mellen still owes a Dooley build either way', recent, 'be normal for once!', [])).toEqual(['dooley build'])
+  })
+  it('leaves it alone when the asker or live chat is on that topic', () => {
+    expect(fixatedPhrases('mellen still owes a Dooley build', recent, 'whats the best dooley build', [])).toEqual([])
+    expect(fixatedPhrases('mellen still owes a Dooley build', recent, 'lol', ['dooley builds are so bad rn'])).toEqual([])
+  })
+  it('never flags a name, a counted fact, a recited quote or a one-off', () => {
+    const named = ['don blob, pick the lie', 'go on don blob, guess', 'x']
+    expect(fixatedPhrases('fair, don blob', named, 'q', [], ['dongblob'])).toEqual([])
+    const timer = ['paused, 56 min left', 'a mod paused it, 53 min left']
+    expect(fixatedPhrases('still paused, 49 min left', timer, 'why paused', [])).toEqual([])
+    const title = ['title\'s "BAZAAR Torchlight Infinite"', 'title\'s "BAZAAR Torchlight Infinite" still']
+    expect(fixatedPhrases('title\'s "BAZAAR Torchlight Infinite"', title, 'title', [])).toEqual([])
+    expect(fixatedPhrases('a Dooley build', ['one Dooley build', 'nothing here'], 'q', [])).toEqual([])
+  })
+})
+
+describe('fixatedPhrases — possessive', () => {
+  it('"Dooley build\'s" is the same bit', () => {
+    expect(fixatedPhrases('the Dooley build\'s still unfinished', ['a Dooley build', 'that Dooley build'], 'be normal', [])).toEqual(['dooley build'])
   })
 })

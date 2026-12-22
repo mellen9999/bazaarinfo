@@ -14,7 +14,7 @@ export { initSummarizer, initLearner, maybeFetchTwitchInfo, maybeUpdateMemo, may
 // --- local imports from sub-modules ---
 
 import { sanitize, plainDashes, stripInputEcho, stripLeadingAskEcho, dedupeUserEmote, isModelRefusal, hasHallucinatedStats, ASK_COUNT_LEAK, COT_LEAK, SCOPE_DODGE, SOURCE_LIE, SCHEDULE_DENIAL, SETTINGS_TALK } from './ai-sanitize'
-import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak, hasFabricatedDataRef, findFalseDenials } from './ai-verify'
+import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak, hasFabricatedDataRef, findFalseDenials, fixatedPhrases } from './ai-verify'
 import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, searchTools, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, SEARCH_FAILED_HINT } from './ai-search-gate'
 import { notify } from './notify'
 import { repairTruncation, isStub, cutPageChrome, endsDangling, isWordSalad, cutDraftPrelude } from './ai-truncate'
@@ -120,6 +120,7 @@ const MAX_TOKENS_CHAT = 110
 const MAX_TOKENS_PASTA = 200
 const TIMEOUT = 7_000
 const MAX_RETRIES = 3
+const FIXATION_CHAT_MS = 10 * 60_000 // live chat saying a phrase this recently makes it the topic, not a tic
 
 // hero names as the model writes them: lowercase, "the dragons" also bare, plus pyg
 const heroWords = () => store.getHeroNames().flatMap((h) => {
@@ -863,6 +864,24 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         messages.push({ role: 'assistant', content: replyText })
         messages.push({ role: 'user', content: 'Same content, different shape: your last few replies all used "<clause> — <clause>". Rewrite this one without an em-dash — a plain sentence, a fragment, or a question. Keep the voice.' })
         continue
+      }
+      // a bit the bot latched onto: one phrase in reply after reply that nobody asked for. same
+      // contract as the shape retry above: one extra call, never a rejection. a scene or a
+      // continuation reuses its own names on purpose, so those are left alone
+      if (!styleRetried && attempt < MAX_RETRIES - 1 && !isCreative && !isContinuation && ctx.channel) {
+        const bot = (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()
+        const since = Date.now() - FIXATION_CHAT_MS
+        const lines = getRecent(ctx.channel).filter((e) => e.ts >= since && !e.kind && e.user.toLowerCase() !== bot)
+        const names = [ctx.user ?? '', ...lines.map((e) => e.user)]
+        const tics = fixatedPhrases(result.text, getChannelRecentResponses(ctx.channel), query, lines.map((e) => e.text), names)
+        if (tics.length > 0) {
+          const tic = tics.map((t) => `"${t}"`).join(', ')
+          styleRetried = true
+          log(`ai: fixated on ${tic}, asking for a new angle`)
+          messages.push({ role: 'assistant', content: replyText })
+          messages.push({ role: 'user', content: `${RETRY_TAIL}You've already used ${tic} in your last few replies and nobody brought ${tics.length > 1 ? 'them' : 'it'} up. Rewrite this without ${tics.length > 1 ? 'them' : 'it'}: a new angle, same voice, still answering [USER].` })
+          continue
+        }
       }
       // a weekday claim is checkable against the clock line in context, so never ship a
       // wrong one — correct it in place rather than spending a retry on it.

@@ -9,8 +9,25 @@ import { getUserProfile } from './style'
 import { maybeFetchTwitchInfo } from './ai-background'
 import { findReferencedUser } from './ai-query'
 import { effectiveTone } from './tone'
+import { contentBigrams } from './ai-verify'
 
 // --- user context builder ---
+
+// a memo is one sentence of clauses ("asks about rat mechanics; repeats \"whos stupid?\""). a clause
+// is echoed when a recent reply in this channel already used its quoted phrase or one of its
+// two-word content phrases (the fixation guard's own reading). echoed clauses sit out.
+function memoProbes(clause: string): string[] {
+  const quoted = [...clause.matchAll(/["“]([^"”]{3,60})["”]/g)].map((m) => m[1].toLowerCase())
+  return [...quoted, ...contentBigrams(clause)]
+}
+export function unechoedMemo(memo: string, channel: string): string {
+  const replies = getChannelRecentResponses(channel)
+  if (replies.length === 0) return memo
+  const lower = replies.map((r) => r.toLowerCase())
+  const said = new Set(replies.flatMap(contentBigrams))
+  const echoed = (c: string) => memoProbes(c).some((p) => said.has(p) || lower.some((r) => r.includes(p)))
+  return memo.split(/(?<=[;,])\s*/).filter((c) => c.trim() && !echoed(c)).join(' ').replace(/[;,]\s*$/, '').trim()
+}
 
 // self-referential query — "my facts", "do I like X", "am I a regular" — worth restating
 // every time it's actually asked about. anything else only earns the Facts line if none
@@ -154,7 +171,12 @@ export function buildUserContext(user: string, channel: string, skipAsks = false
   if (!suppressMemo) {
     try {
       const memo = db.getUserMemo(user)
-      if (memo) memoLine = `Memory: ${memo.memo}`
+      // same rule as the facts below: a clause the channel just heard back is a tic in waiting
+      // ("one for every time you've said 'whos stupid?'"), so it sits out until it ages off
+      if (memo) {
+        const kept = SELF_REF_RE.test(query) ? memo.memo : unechoedMemo(memo.memo, channel)
+        if (kept) memoLine = `Memory: ${kept}`
+      }
     } catch {}
   }
 
