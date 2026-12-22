@@ -394,10 +394,10 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
     // a chat-wide count is a background job (a cold term takes ~5s) and a cold ranking is computed
     // live: room to wait for them — a late exact count beats "can't count it right now"
     recallNeed ? prefetchHistory(ctx.channel, recallNeed, recallNeed.footprint ? 6_000 : recallNeed.topChatters || recallNeed.userSpread ? 3_000 : undefined) : null,
-    quoteAsk ? drawQuote(ctx.channel, ctx.displayQuery ?? query) : null,
+    quoteAsk ? drawQuote(ctx.channel, ctx.displayQuery ?? query, { asker: ctx.user }) : null,
   ])
-  if (drawn) log(`ai: quote draw ${drawn.quote ? `${drawn.quote.user} ${drawn.quote.at.slice(0, 10)}` : 'none'}${drawn.wanted ? ` (from ${drawn.wanted})` : ''}`)
-  const build = buildUserMessage(query, ctx, history, drawn ? quoteLine(drawn.quote, drawn.wanted) : undefined)
+  if (drawn) log(`ai: quote draw ${drawn.quote ? `${drawn.quote.user} ${drawn.quote.at.slice(0, 10)}` : 'none'}${drawn.wanted ? ` (from ${drawn.wanted})` : ''}${drawn.span ? ` [${drawn.span.label}]` : ''}`)
+  const build = buildUserMessage(query, ctx, history, drawn ? quoteLine(drawn.quote, drawn.wanted, drawn.span) : undefined)
   const { text: userMessage, hasGameData, isPasta, isCreative, isContinuation, isRememberReq, hasStats, contextSections } = build
   // web search: offered on a knowledge-shaped ask with no data behind it (ai-search-gate.ts).
   // the model still decides whether to use it; the hint rides in the user message so the
