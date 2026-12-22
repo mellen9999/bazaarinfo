@@ -45,6 +45,10 @@ describe('isQuoteAsk', () => {
     'quote a random chatter',
     'pull a random message from someone',
     'quote something mellen said',
+    'lets play guess that quote',
+    'start the quote game',
+    'can we play who said it',
+    'guess the chat quote time',
   ])('fires: %s', (a) => expect(q.isQuoteAsk(a, 'c')).toBe(true))
 
   it.each([
@@ -52,6 +56,8 @@ describe('isQuoteAsk', () => {
     'pick a random chatter',
     'what did mellen say earlier',
     'random hero',
+    "i can't guess that quote, too hard",
+    'guess who said it first lol',
   ])('stays quiet: %s', (a) => expect(q.isQuoteAsk(a, 'c')).toBe(false))
 
   it('a bare "another one" only counts mid-game', async () => {

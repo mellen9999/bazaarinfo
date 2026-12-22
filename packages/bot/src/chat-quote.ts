@@ -39,6 +39,10 @@ const ANOTHER = /^\W*(?:another(?: one| quote| line)?|next(?: one| quote)?|one m
 // "another quote from the movie" / "of shakespeare" is someone else's quote: only chat's own, or none named
 const ANOTHER_QUOTE = /^\W*(?:another|next|one more|more)\s+(?:random\s+)?(?:quotes?|log ?lines?|chat ?lines?)\b(?![^.?!]*\b(?:about|of|by|in)\b)(?![^.?!]*\bfrom\b(?!\s+(?:chat|the logs?|logs?)\b))[^.?!]{0,30}$/i
 
+// the game by name: "lets play guess that quote", "quote game", "play who said it". a stuck guess
+// ("can't guess that quote") is playing the round, not asking for a new one
+const GAME = /(?<!\b(?:can'?t|cannot|couldn'?t|didn'?t|to)\s)\bguess (?:that|the|this|a|which|whose) (?:chat )?quote\b|\bquote(?:-| )?(?:game|guess(?:ing|er)?)\b|\b(?:play|start|game of)\b[^.?!]{0,15}\b(?:guess who said(?: it| that)?|who said (?:it|that))\b|\b(?:guess who said|who said) (?:it|that) game\b/i
+
 interface Game { last: Quote; seen: Set<string>; at: number; room: boolean }
 const games = new Map<string, Game>()
 
@@ -52,7 +56,7 @@ export function quoteTarget(query: string): string | null {
 
 /** a random chat line is what's asked for (or another one, mid-game) */
 export function isQuoteAsk(query: string, channel: string, now = Date.now()): boolean {
-  if (RANDOM_QUOTE.test(query) || NAMED_QUOTE.test(query) || ANOTHER_QUOTE.test(query.trim())) return true
+  if (GAME.test(query) || RANDOM_QUOTE.test(query) || NAMED_QUOTE.test(query) || ANOTHER_QUOTE.test(query.trim())) return true
   const g = games.get(channel)
   return !!g && now - g.at < GAME_TTL_MS && ANOTHER.test(query.trim())
 }
