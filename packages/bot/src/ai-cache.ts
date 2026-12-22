@@ -13,7 +13,7 @@ const USER_CD_MAX = 500
 
 // --- hot exchange cache (in-memory, instant access for follow-ups) ---
 
-interface HotExchange { query: string; response: string; ts: number }
+export interface HotExchange { query: string; response: string; ts: number }
 const hotExchanges = new Map<string, HotExchange[]>()
 const HOT_EXCHANGE_MAX = 8
 const USER_HISTORY_MAX = 5_000

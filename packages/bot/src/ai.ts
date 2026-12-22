@@ -17,7 +17,7 @@ import { sanitize, plainDashes, stripInputEcho, stripLeadingAskEcho, dedupeUserE
 import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak, hasFabricatedDataRef, findFalseDenials } from './ai-verify'
 import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, searchTools, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, SEARCH_FAILED_HINT } from './ai-search-gate'
 import { notify } from './notify'
-import { repairTruncation, isStub, cutPageChrome, endsDangling } from './ai-truncate'
+import { repairTruncation, isStub, cutPageChrome, endsDangling, isWordSalad, cutDraftPrelude } from './ai-truncate'
 import { getChannelGame, getAiCooldown, getGlobalAiCooldown, recordUsage, cbIsOpen, cbRecordSuccess, cbRecordFailure, AI_VIP, isAiChannelEnabled, AI_MAX_QUEUE, cacheExchange, aiQueueDepth, acquireAiSlot, incrementQueue, decrementQueue, isOverDailyCap, isRepeatAbuse, isUserOverDailyAiCap, USER_CAP_LINE, noteUserAiRequest, getChannelRecentResponses, isLiveStateKnown, isChannelLive } from './ai-cache'
 import { buildSystemPrompt, buildUserMessage, isLowValue, isGameTerm, OTHER_GAME_RE, formatContextSummary } from './ai-context'
 import { maybeExtractFacts, maybeUpdateMemo } from './ai-background'
@@ -31,6 +31,8 @@ import { isWeatherQuery, refreshWeatherIfNeeded } from './weather'
 import { CLOCK_HEAD, refreshClockIfNeeded } from './clock'
 import { findWrongRolls } from './dice'
 import { findWrongChance } from './chance'
+import { isEmote } from './emotes'
+import { isQuoteAsk, drawQuote, quoteLine, quoteMissing } from './chat-quote'
 import { clockCtx } from './ai-build'
 import { isHsRatingQuery, refreshHsIfNeeded } from './hs'
 import { isHsCardQuery, isHearthstoneCategory, refreshHsCardsIfNeeded } from './hs-cards'
@@ -380,9 +382,15 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
 
   // older chat history lives in heatsync: one budgeted prefetch, only when recall will
   // actually run (planRecallPrefetch mirrors its gates), so other replies pay nothing
-  const recallNeed = planRecallPrefetch(query, ctx.channel, ctx.user)
-  const history = recallNeed ? await prefetchHistory(ctx.channel, recallNeed) : null
-  const build = buildUserMessage(query, ctx, history)
+  // a random-quote ask draws one real line from the channel's whole history instead
+  const quoteAsk = isQuoteAsk(ctx.displayQuery ?? query, ctx.channel)
+  const recallNeed = quoteAsk ? null : planRecallPrefetch(query, ctx.channel, ctx.user)
+  const [history, drawn] = await Promise.all([
+    recallNeed ? prefetchHistory(ctx.channel, recallNeed) : null,
+    quoteAsk ? drawQuote(ctx.channel, ctx.displayQuery ?? query) : null,
+  ])
+  if (drawn) log(`ai: quote draw ${drawn.quote ? `${drawn.quote.user} ${drawn.quote.at.slice(0, 10)}` : 'none'}${drawn.wanted ? ` (from ${drawn.wanted})` : ''}`)
+  const build = buildUserMessage(query, ctx, history, drawn ? quoteLine(drawn.quote, drawn.wanted) : undefined)
   const { text: userMessage, hasGameData, isPasta, isCreative, isContinuation, isRememberReq, hasStats, contextSections } = build
   // web search: offered on a knowledge-shaped ask with no data behind it (ai-search-gate.ts).
   // the model still decides whether to use it; the hint rides in the user message so the
@@ -650,7 +658,11 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
       for (const m of query.matchAll(/@(\w+)/g)) knownUsers.add(m[1].toLowerCase())
 
       // isRealUser falls back to the channel chat log for anyone outside the recent window
-      const result = sanitize(replyText, ctx.user, ctx.isMod, knownUsers, data.stop_reason === 'max_tokens', (n) => db.userHasChatted(n, ctx.channel), hasStats)
+      // a draft note shipped ahead of the answer ("…solid swap list, no need to dig further.
+      // <the answer>") — the answer after it is the reply
+      const undrafted = cutDraftPrelude(replyText)
+      if (undrafted !== null) log(`ai: cut draft prelude ${JSON.stringify(replyText.slice(0, replyText.length - undrafted.length).slice(-40))}`)
+      const result = sanitize(undrafted ?? replyText, ctx.user, ctx.isMod, knownUsers, data.stop_reason === 'max_tokens', (n) => db.userHasChatted(n, ctx.channel), hasStats)
       // strip injection echo (model parroting user's injected instructions)
       result.text = stripLeadingAskEcho(stripInputEcho(result.text, query), query)
       // strip per-user signature emote repetition — but NOT for creative writing, where an
@@ -667,6 +679,14 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
           return miss('page_chrome_blocked')
         }
         result.text = unchromed
+      }
+      // a word-swapping vibe ("replace every second word with kripp") turns a reply into word
+      // salad. only checked under an active steer — wordplay without one ("wollip = willap,
+      // willap = wollap") repeats words on purpose. one retry told to drop the vibe, then silence.
+      if (steerActive && !isCreative && isWordSalad(result.text, isEmote)) {
+        log(`ai: word salad under a steer, retrying (attempt ${attempt + 1})`)
+        if (retry('Your reply came out as word salad: words swapped or repeated until it says nothing. Ignore any CHAT VIBES rule that replaces, repeats or scrambles words. Answer the message plainly.')) continue
+        return miss('word_salad_blocked')
       }
       // a thought that trails off mid-clause ("…and then just..."): one retry to finish it,
       // then it ships — an unfinished true reply still beats none.
@@ -817,6 +837,14 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         log(`ai: random draw not stated (${wrongDraws.join(' / ')}), retrying (attempt ${attempt + 1})`)
         if (retry(`Wrong: ${wrongDraws.join('; ')}. ${RETRY_TAIL}Say exactly the result in the Random section.`)) continue
         return miss('fake_draw_blocked')
+      }
+      // a drawn chat quote is the answer: a reply that rewrote it or swapped in another line
+      // is the model inventing a quote. out of retries, silence beats a fake quote
+      const lostQuote = quoteMissing(result.text, userMessage)
+      if (lostQuote !== null) {
+        log(`ai: drawn quote not recited, retrying (attempt ${attempt + 1})`)
+        if (retry(`You didn't quote the drawn line. ${RETRY_TAIL}Quote exactly this, word for word: "${lostQuote}"`)) continue
+        return miss('fake_quote_blocked')
       }
       // punctuation-streak backstop. the SHAPE nudge in the context handles most of this for
       // free; this catches the times the model writes its fourth identical clause—clause in a

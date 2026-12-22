@@ -1766,6 +1766,15 @@ export function getUserMessagesOldest(username: string, channel: string, limit =
   ).all(username.toLowerCase(), channel, limit) as FTSResult[]
 }
 
+// a random sample of the retained chat, optionally one chatter's — the local fallback for a
+// random-quote draw when heatsync can't answer. ORDER BY RANDOM() scans the window, which is
+// fine for a once-per-ask fallback over a 30-day table.
+export function getRandomChatLines(channel: string, limit = 200, username?: string): FTSResult[] {
+  return username
+    ? db.query('SELECT username, message, created_at FROM chat_messages WHERE LOWER(username) = ? AND channel = ? ORDER BY RANDOM() LIMIT ?').all(username.toLowerCase(), channel, limit) as FTSResult[]
+    : db.query('SELECT username, message, created_at FROM chat_messages WHERE channel = ? ORDER BY RANDOM() LIMIT ?').all(channel, limit) as FTSResult[]
+}
+
 // user's top looked-up items. minCount drops items looked up fewer times than that —
 // rows come back count-desc, so the survivors are still the top ones.
 export function getUserTopItems(username: string, limit = 5, minCount = 1): string[] {

@@ -20,6 +20,7 @@ export interface Chatter { username: string; messages: number; active_days: numb
 export interface RemotePasta { text: string; repeats: number; users: number; days: number; first_at: string; last_at: string }
 export interface TermFootprint { term: string; count: number; distinct_users: number; first_seen: string | null }
 export interface TermCount { term: string; count: number; first_at: string | null; last_at: string | null }
+export interface LogDay { day: string; messages: number; tier: string }
 // term endpoints compute asynchronously: {status, computed_at, data, coverage}, 202 while computing
 export interface Computed<T> { status: string; computed_at: string; data: T; coverage: Coverage }
 // signal: an outer budget (hslogs-context) that cuts the call short alongside its own timeout
@@ -126,6 +127,7 @@ const order = (o?: 'new' | 'old') => o
 // the api 400s (bad_query) on out-of-range params, so clamp here and no caller can send one
 const clamp = (v: number | undefined, lo: number, hi: number) => (v === undefined ? undefined : Math.min(hi, Math.max(lo, Math.floor(v))))
 const MAX_USER_MESSAGES = 200
+const MAX_CHANNEL_MESSAGES = 500
 const MAX_TOP_CHATTERS = 25
 const MAX_PASTAS = 20
 const MIN_BUDGET_MS = 300
@@ -136,6 +138,17 @@ const MIN_PASTA_REPEATS = 2
 
 export async function search(channel: string, q: string, r: Range & { user?: string } = {}) {
   return clean(await get<Envelope<LogRow[]>>(channel, '/search', { q, user: r.user?.toLowerCase(), from: r.from, to: r.to, limit: r.limit, budget_ms: budget(r.budget_ms) }, false, TTL_FAST, r.signal))
+}
+
+// the whole channel's chat in a window, every chatter. limit ≤500 per page.
+export async function getMessages(channel: string, r: Range & { order?: 'new' | 'old'; cursor?: string } = {}) {
+  return clean(await get<Envelope<LogRow[]>>(channel, '/messages', { from: r.from, to: r.to, limit: clamp(r.limit, 1, MAX_CHANNEL_MESSAGES), order: r.order, cursor: r.cursor, budget_ms: budget(r.budget_ms) }, false, TTL_FAST, r.signal))
+}
+
+// every UTC day the archive holds chat for, newest first — the map of how deep history goes
+export async function getDays(channel: string, signal?: AbortSignal) {
+  const env = await get<Envelope<LogDay[]>>(channel, '/days', {}, false, TTL_AGG, signal)
+  return env && Array.isArray(env.data) ? env.data.filter((d) => d && typeof d.day === 'string' && typeof d.messages === 'number') : null
 }
 
 export async function getUserMessages(channel: string, user: string, r: Range & { order?: 'new' | 'old'; q?: string; cursor?: string } = {}) {
