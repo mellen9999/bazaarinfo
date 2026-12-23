@@ -562,7 +562,17 @@ const client = new TwitchClient(
         }
       }
 
-      const response = await handleCommand(text, { user: username, channel, privileged, isMod, messageId, threadId, replyParent, triviaGuess, firstMsg: flags?.firstMsg, returningChatter: flags?.returningChatter })
+      // a direct command that ends in silence (or never ends) used to leave no trace at all —
+      // "!b trivia about linux" went unanswered twice with nothing in the log to say why
+      const isCmd = /^\s*!(?:b|trivia)\b/i.test(text)
+      const stuck = isCmd ? setTimeout(() => log(`[#${channel}] [${username}] still pending after 60s: ${text.slice(0, 80)}`), 60_000) : undefined
+      let response: string | null
+      try {
+        response = await handleCommand(text, { user: username, channel, privileged, isMod, messageId, threadId, replyParent, triviaGuess, firstMsg: flags?.firstMsg, returningChatter: flags?.returningChatter })
+      } finally {
+        clearTimeout(stuck)
+      }
+      if (isCmd && !response) log(`[#${channel}] [${username}] ${text.slice(0, 80)} -> (silent, ${Date.now() - rxTs}ms)`)
       if (response) {
         // freshness gate — now a generous 180s backstop (see REPLY_FRESHNESS_MS): every reply
         // here is a direct command someone's waiting on and replies are reply-threaded, so we
