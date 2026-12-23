@@ -428,11 +428,11 @@ describe('db — persistence round-trip (real sqlite)', () => {
 describe('votes — bareVote', () => {
   const V = ['attack', 'defend', 'special', 'flee']
   it('takes a leading verb with emotes, repeats or a multiplier after it', () => {
-    for (const t of ['attack', 'Attack!', 'ATTACK x4', 'attack KEKW', 'attack attack attack', 'defend krippBeer'])
+    for (const t of ['attack', 'Attack!', 'ATTACK x4', 'attack KEKW', 'attack attack attack', 'defend krippBeer', '!b attack', '@BazaarInfo defend'])
       expect(votes.bareVote(t, V)).toBe(t.toLowerCase().match(/attack|defend/)![0])
   })
   it('rejects a verb that is not the first word, or followed by plain words', () => {
-    for (const t of ['snack attack', 'i want to attack now', 'flee lol', 'special thanks', '', '💊'])
+    for (const t of ['snack attack', 'i want to attack now', 'flee lol', 'special thanks', '', '💊', '!b snack attack'])
       expect(votes.bareVote(t, V)).toBeNull()
   })
   it('fork picks need a bare number', () => {
