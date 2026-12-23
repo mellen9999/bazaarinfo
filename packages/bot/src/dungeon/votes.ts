@@ -53,3 +53,16 @@ export function votersFor(channel: string, choice: string): string[] {
 export function clearVotes(channel: string): void {
   tallies.delete(channel)
 }
+
+// a deliberate vote, not a word that happens to be in a sentence: the FIRST word must be one
+// of `options`, and anything after it may only be the same word again, a multiplier ("x4")
+// or an emote-looking token (has a capital: KEKW, krippBeer). so "attack!", "ATTACK x4" and
+// "attack Kreygasm" vote; "snack attack", "flee lol" and "2 wins today" don't.
+export function bareVote(text: string, options: readonly string[]): string | null {
+  const raw = text.trim().split(/\s+/).map((w) => w.replace(/[^A-Za-z0-9]/g, '')).filter(Boolean)
+  if (!raw.length || new Set(raw.map((w) => w.toLowerCase())).size > 3) return null
+  const first = raw[0].toLowerCase()
+  if (!options.includes(first)) return null
+  const ok = raw.slice(1).every((w) => w.toLowerCase() === first || /^x\d+$/i.test(w) || /[A-Z]/.test(w))
+  return ok ? first : null
+}

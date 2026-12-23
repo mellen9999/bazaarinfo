@@ -381,6 +381,27 @@ describe('loop — input normalization (punctuation, caps, emote spam)', () => {
     expect(votes.tallyWinner(ch, ['attack', 'defend', 'special', 'flee'])).toBeNull()
     loop.cleanup(ch)
   })
+
+  it('a verb buried mid-message is not a vote ("snack attack" revived an abandoned run)', () => {
+    setupCombatRun()
+    loop.castInput(ch, 'user1', 'FCreep 💊 snack attack 󠅞󠅟󠄎')
+    loop.castInput(ch, 'user2', 'flee lol')
+    loop.castInput(ch, 'user3', 'special thanks')
+    expect(votes.tallyWinner(ch, ['attack', 'defend', 'special', 'flee'])).toBeNull()
+    loop.cleanup(ch)
+  })
+
+  it('a fight untouched for over 12h closes silently instead of resuming on a vote', () => {
+    setupCombatRun()
+    const run = store.loadAllRuns().find((r) => r.channel === ch)!
+    run.updatedAt = Date.now() - 13 * 60 * 60_000
+    store.saveRun(run)
+    loop.restoreFromDb()
+    loop.castInput(ch, 'user1', 'attack')
+    expect(votes.voteCount(ch)).toBe(0)
+    expect(store.loadAllRuns().find((r) => r.channel === ch)).toBeUndefined()
+    expect(loop.statusLine(ch)).toContain('lie silent')
+  })
 })
 
 describe('db — persistence round-trip (real sqlite)', () => {
@@ -401,5 +422,23 @@ describe('db — persistence round-trip (real sqlite)', () => {
 
     store.deleteRun('#dbchan')
     expect(store.loadAllRuns().find((r) => r.channel === '#dbchan')).toBeUndefined()
+  })
+})
+
+describe('votes — bareVote', () => {
+  const V = ['attack', 'defend', 'special', 'flee']
+  it('takes a leading verb with emotes, repeats or a multiplier after it', () => {
+    for (const t of ['attack', 'Attack!', 'ATTACK x4', 'attack KEKW', 'attack attack attack', 'defend krippBeer'])
+      expect(votes.bareVote(t, V)).toBe(t.toLowerCase().match(/attack|defend/)![0])
+  })
+  it('rejects a verb that is not the first word, or followed by plain words', () => {
+    for (const t of ['snack attack', 'i want to attack now', 'flee lol', 'special thanks', '', '💊'])
+      expect(votes.bareVote(t, V)).toBeNull()
+  })
+  it('fork picks need a bare number', () => {
+    expect(votes.bareVote('2', ['1', '2'])).toBe('2')
+    expect(votes.bareVote('1!', ['1', '2'])).toBe('1')
+    expect(votes.bareVote('2 wins today', ['1', '2'])).toBeNull()
+    expect(votes.bareVote('i went 12', ['1', '2'])).toBeNull()
   })
 })

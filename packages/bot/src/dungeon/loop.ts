@@ -16,6 +16,11 @@ const TURN_MS = 60_000      // combat / fork vote window (armed on the first vot
 const EARLY_RESOLVE = 12    // a clear hype-majority resolves the window early
 const START_WORD = 'descend'
 const VERBS: Verb[] = ['attack', 'defend', 'special', 'flee']
+const BOSS_VERBS: Verb[] = ['attack', 'defend', 'special']
+const FORK_CHOICES = ['1', '2']
+// a fight nobody has touched in this long is abandoned: it ends silently instead of a stray
+// vote days later dragging chat back into it out of nowhere. long enough to survive a stream
+const STALE_MS = 12 * 60 * 60_000
 
 const runs = new Map<string, Run>()
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -47,9 +52,7 @@ export function castInput(channel: string, user: string, text: string): void {
   if (isLiveFn(ch)) return
   const t = text.trim().toLowerCase()
   if (!t) return
-  // normalize once: strip non-alphanumeric per token (handles "attack!", caps already lowered)
-  const tokens = t.split(/\s+/).map(w => w.replace(/[^a-z0-9]/g, '')).filter(Boolean)
-  const run = runs.get(ch)
+  const run = activeRun(ch)
 
   // no run (or finished) -> only the start word does anything.
   if (!run || run.phase === 'idle' || run.phase === 'over') {
@@ -59,16 +62,14 @@ export function castInput(channel: string, user: string, text: string): void {
 
   if (run.phase === 'recruiting') {
     if (t.replace(/[^a-z0-9]/g, '') === START_WORD) return // already recruiting
-    if (tokens.length > 5 || t.length > 40) return // ignore long chatter; keep concise suggestions
+    if (t.split(/\s+/).length > 5 || t.length > 40) return // ignore long chatter; keep concise suggestions
     if (/^https?:\/\//.test(t)) return
     votes.castVote(ch, user, t) // free-text archetype suggestion (raw t for name fidelity)
     return
   }
 
   if (run.phase === 'combat') {
-    const boss = run.enemy?.isBoss ?? false
-    if (new Set(tokens).size > 3) return // short verb vote; reject real sentences (not emote spam)
-    const verb = VERBS.find((v) => tokens.includes(v) && (v !== 'flee' || !boss))
+    const verb = votes.bareVote(text, run.enemy?.isBoss ? BOSS_VERBS : VERBS)
     if (!verb) return
     votes.castVote(ch, user, verb)
     onCombatVote(ch, run)
@@ -76,12 +77,24 @@ export function castInput(channel: string, user: string, text: string): void {
   }
 
   if (run.phase === 'fork') {
-    const n = tokens.includes('1') ? '1' : tokens.includes('2') ? '2' : null
+    const n = votes.bareVote(text, FORK_CHOICES)
     if (!n) return
     votes.castVote(ch, user, n)
     onCombatVote(ch, run)
     return
   }
+}
+
+// the channel's run, unless it's a fight left untouched past STALE_MS — that one is closed
+// out (its floor still counts toward the record) so it can't resurface.
+function activeRun(channel: string): Run | undefined {
+  const run = runs.get(channel)
+  if (run && (run.phase === 'combat' || run.phase === 'fork') && Date.now() - run.updatedAt > STALE_MS) {
+    log(`dungeon: ${channel} run idle since ${new Date(run.updatedAt).toISOString()}, closed`)
+    endRun(channel, run, false)
+    return undefined
+  }
+  return run
 }
 
 function onCombatVote(channel: string, run: Run): void {
@@ -166,7 +179,7 @@ function resolveCombat(channel: string, run: Run): void {
   const hero = run.hero, enemy = run.enemy
   if (!hero || !enemy) { reopen(run); return }
   const boss = enemy.isBoss
-  const order: string[] = boss ? ['attack', 'defend', 'special'] : ['attack', 'defend', 'special', 'flee']
+  const order: string[] = boss ? BOSS_VERBS : VERBS
   const winner = votes.tallyWinner(channel, order)
   if (!winner) { reopen(run); return } // no votes -> stay silent, keep waiting
   const verb = winner.choice as Verb
@@ -210,7 +223,7 @@ function resolveCombat(channel: string, run: Run): void {
 }
 
 function resolveFork(channel: string, run: Run): void {
-  const winner = votes.tallyWinner(channel, ['1', '2'])
+  const winner = votes.tallyWinner(channel, FORK_CHOICES)
   if (!winner) { reopen(run); return }
   const outcome = state.chooseFork(run, parseInt(winner.choice, 10))
   reopen(run)
@@ -265,7 +278,7 @@ export function restoreFromDb(): void {
 
 export function statusLine(channel: string): string {
   const ch = channel.toLowerCase()
-  return render.renderStatus(runs.get(ch) ?? null, store.getRecord(ch).deepest)
+  return render.renderStatus(activeRun(ch) ?? null, store.getRecord(ch).deepest)
 }
 
 export function resetRun(channel: string): string {
@@ -274,5 +287,5 @@ export function resetRun(channel: string): string {
   runs.delete(ch)
   votes.clearVotes(ch)
   store.deleteRun(ch)
-  return 'the Depths have been reset — type `descend` to begin anew.'
+  return 'the depths have been reset. type descend to start a new run'
 }
