@@ -263,7 +263,8 @@ export function formatGameDossier(d: GameDossier, label: 'on stream' | 'asked ab
   if (d.genres.length) meta.push(d.genres.join('/'))
   if (d.devs.length) meta.push(d.devs.join(', '))
   if (d.released) meta.push(d.released)
-  if (d.price) meta.push(d.price)
+  // never a dollar figure: this cache is up to a week old and steam sales aren't (steam-price.ts)
+  if (d.price && !/\d/.test(d.price)) meta.push(d.price)
   if (typeof d.metacritic === 'number') meta.push(`metacritic ${d.metacritic}`)
   const head = `Game ${label}: ${d.name}${meta.length ? ` (${meta.join('; ')})` : ''}`
   const news = d.news.length ? ` steam news: ${d.news.map((n) => `"${n.title}"${n.date ? ` (${n.date})` : ''}`).join('; ')}.` : ''

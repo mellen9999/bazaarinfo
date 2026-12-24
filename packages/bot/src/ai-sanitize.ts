@@ -712,7 +712,7 @@ export function capEmoteTotal(text: string, channel?: string, max = EMOTE_CAP_PE
     kept.push(p)
   }
   if (!dropped) return text
-  return kept.join('').replace(/\s{2,}/g, ' ').trim()
+  return healPunctuation(kept.join(''))
 }
 
 export function dedupeUserEmote(text: string, user: string, channel?: string): string {

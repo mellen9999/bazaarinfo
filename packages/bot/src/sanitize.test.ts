@@ -965,6 +965,10 @@ describe('capEmoteTotal', () => {
     expect(total).toBe(5)
   })
 
+  it('a dropped emote never leaves its punctuation behind', () => {
+    expect(capEmoteTotal('LULW LULW LULW LULW LULW it is $1.99 on Steam ; KEKW', ch)).toBe('LULW LULW LULW LULW LULW it is $1.99 on Steam')
+  })
+
   it('preserves non-emote prose past cap', () => {
     const out = capEmoteTotal('LULW LULW LULW LULW LULW LULW that was wild', ch)
     expect(out).toContain('that was wild')

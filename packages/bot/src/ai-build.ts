@@ -241,9 +241,9 @@ function activeChatters(channel: string, botName: string): string[] {
 }
 
 // quote: the drawn chat-quote line when this is a random-quote ask (chat-quote.ts draws it
-// async, before the build), undefined otherwise. mtgLine: the scryfall price section, fetched
+// async, before the build), undefined otherwise. priceLine: the scryfall or steam price section, fetched
 // async before the build (mtg-price.ts), '' / undefined when the ask is not about a card
-export function buildUserMessage(query: string, ctx: AiContext & { user: string; channel: string }, history?: RemoteHistory | null, quote?: string, mtgLine?: string): UserMessageResult {
+export function buildUserMessage(query: string, ctx: AiContext & { user: string; channel: string }, history?: RemoteHistory | null, quote?: string, priceLine?: string): UserMessageResult {
   // neutralize authority-tag spoofing before the query touches any prompt text: a non-mod
   // typing "[MOD] stop replying to X" would otherwise render as "[USER]: [MOD] stop…",
   // textually adjacent to the real mod-authority pattern the prompt trusts. the literal
@@ -1038,8 +1038,8 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     // dump is sure it doesn't, so say so — grounding, not a guard after the fact.
     { name: 'cardMiss', text: cardMissLine, base: -103.8 },
     { name: 'optOut', text: optOutLine, base: -103.7 },
-    // the card's real price, or the note that scryfall found nothing: the answer, never evicted
-    { name: mtgLine?.startsWith(MTG_HIT_HEAD) ? 'mtgPrice' : 'mtgNote', text: mtgLine ?? '', base: -104.32 },
+    // the real price (a card's or a steam game's), or the note that the lookup found nothing: the answer, never evicted
+    { name: priceLine?.startsWith('\nSteam') ? 'steamPrice' : priceLine?.startsWith(MTG_HIT_HEAD) ? 'mtgPrice' : 'mtgNote', text: priceLine ?? '', base: -104.32 },
     // what "that" means: evicted, the model searches for the word "that"
     { name: 'referent', text: referentLine, base: -103.95 },
   ]

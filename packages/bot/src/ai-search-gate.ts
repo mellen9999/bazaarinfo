@@ -22,7 +22,11 @@ export const MAX_INFLIGHT_SEARCHES = 2
 export const SEARCH_TIMEOUT = 45_000
 // a tool turn spends output tokens on the query too; the reply itself is still hard-capped.
 export const SEARCH_MAX_TOKENS = 220
-export const WEB_SEARCH_TOOL = [{ type: 'web_search_20260209', name: 'web_search', max_uses: 1 }]
+// `direct` is load-bearing: by default this tool version makes the model write a script to read
+// the results. live 2026-12-24 that script crashed, its second try hit max_uses, and the model
+// answered from memory with the right answer unread (4 of 6 replays). direct puts the results
+// in front of it.
+export const WEB_SEARCH_TOOL = [{ type: 'web_search_20260209', name: 'web_search', max_uses: 1, allowed_callers: ['direct'] }]
 
 // the stale-web twin of stale memory: live 2026-12-10 a poe2 search surfaced "1.0 delayed, no
 // date yet" pages a month after the date was announced. an ask a game owns searches that
@@ -132,14 +136,14 @@ export const OPINION_RE = /\b(?:your|you)\b[^?]{0,40}\b(?:favou?rite|opinion|rat
 // along on every ask during a stream and say nothing about a real-world fact.
 export const GROUNDING_SECTIONS: ReadonlySet<string> = new Set([
   'weather', 'clock', 'shirt', 'schedule', 'worldCup', 'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices', 'poe2Patch',
-  'patch', 'patchNotes', 'officialEvent', 'triviaRef', 'triviaStandings', 'self', 'gameBlock', 'mtgPrice',
+  'patch', 'patchNotes', 'officialEvent', 'triviaRef', 'triviaStandings', 'self', 'gameBlock', 'mtgPrice', 'steamPrice',
 ])
 // when the ask NAMES another game, only data about that game (or the bot) grounds it. the
 // bazaar block and the streamer sections still fire on incidental words — "cham rune" hit a
 // bazaar item, "when does the poe2 league start" hit the stream schedule — and would close
 // the gate on exactly the asks it exists for.
 const OTHER_GAME_GROUNDING: ReadonlySet<string> = new Set([
-  'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices', 'poe2Patch', 'triviaRef', 'triviaStandings', 'self', 'mtgPrice',
+  'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices', 'poe2Patch', 'triviaRef', 'triviaStandings', 'self', 'mtgPrice', 'steamPrice',
 ])
 // poe2 data says what a thing IS (a unique's mods, a gem's text, today's price) — it is the
 // whole answer to a lookup and none of the answer to "is it good": that is a meta take, and
@@ -202,7 +206,8 @@ export function searchQuery(content: { type: string; input?: unknown }[] | undef
  * The reply text of a response. A tool turn interleaves preamble text ("let me check"),
  * the server tool call and its result, then the answer — only text AFTER the last tool
  * block is the answer. A plain turn is just its text block(s). '' when nothing usable
- * (a pause_turn mid-search).
+ * (a pause_turn mid-search). Citations cut one sentence into several blocks ("it's " + "$1.99"
+ * + "."), so blocks join as written; a space goes in only where two statements would fuse.
  */
 export function finalText(content: { type: string; text?: string }[] | undefined): string {
   if (!content?.length) return ''
@@ -212,7 +217,13 @@ export function finalText(content: { type: string; text?: string }[] | undefined
   })
   return content
     .slice(lastTool + 1)
-    .filter((b) => b.type === 'text' && b.text?.trim())
-    .map((b) => b.text!.trim())
-    .join(' ')
+    .filter((b) => b.type === 'text' && b.text)
+    .reduce((out, b) => out + (/[\p{L}\p{N}.,;:!?)"]$/u.test(out) && /^[\p{L}$"(]/u.test(b.text!) ? ' ' : '') + b.text, '')
+    .trim()
+}
+
+/** every search errored (results come as a list, an error doesn't): the reply after it is from memory */
+export function searchErrored(content: { type: string; content?: unknown }[] | undefined): boolean {
+  const results = content?.filter((b) => b.type === 'web_search_tool_result') ?? []
+  return results.length > 0 && results.every((b) => !Array.isArray(b.content))
 }

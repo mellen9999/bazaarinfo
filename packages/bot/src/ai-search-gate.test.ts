@@ -85,9 +85,9 @@ describe('search gate — which asks are offered the tool', () => {
     expect(gate.searchEligible(q, plain, gate.MAX_INFLIGHT_SEARCHES, 0)).toBe(false)
   })
 
-  it('is uncapped by default and keeps the chat tool definition', () => {
+  it('is uncapped by default, and one direct search: a script between the model and the results lost them live', () => {
     expect(gate.WEB_SEARCH_DAILY_CAP).toBe(Infinity)
-    expect(gate.WEB_SEARCH_TOOL).toEqual([{ type: 'web_search_20260209', name: 'web_search', max_uses: 1 }])
+    expect(gate.WEB_SEARCH_TOOL).toEqual([{ type: 'web_search_20260209', name: 'web_search', max_uses: 1, allowed_callers: ['direct'] }])
   })
 })
 
@@ -154,6 +154,23 @@ describe('finalText — the answer is what comes after the tool blocks', () => {
       { type: 'text', text: 'looked it up.' },
     ]
     expect(gate.finalText(content)).toBe('blizzcon 2026 is sept 12-13 in anaheim, looked it up.')
+  })
+
+  it('joins an answer that citations cut into pieces exactly as written', () => {
+    const say = (...t: string[]) => gate.finalText(t.map((text) => ({ type: 'text', text })))
+    expect(say("found it, it's currently ", '$1.99 on Steam, 80% off', '.')).toBe("found it, it's currently $1.99 on Steam, 80% off.")
+    expect(say('clint eastwood died at 96', ', at his ranch, ', 'natural causes')).toBe('clint eastwood died at 96, at his ranch, natural causes')
+    expect(say('it costs $', '1.99')).toBe('it costs $1.99')
+    expect(say('Left 4 Dead 2 is on Steam.', 'it is $1.99')).toBe('Left 4 Dead 2 is on Steam. it is $1.99')
+  })
+
+  it('a search that only errored is not a search', () => {
+    const err = { type: 'web_search_tool_result', content: { type: 'web_search_tool_result_error', error_code: 'max_uses_exceeded' } }
+    const ok = { type: 'web_search_tool_result', content: [{ type: 'web_search_result', title: 'x' }] }
+    expect(gate.searchErrored([err])).toBe(true)
+    expect(gate.searchErrored([ok, err])).toBe(false)
+    expect(gate.searchErrored([{ type: 'web_search_tool_result', content: [] }])).toBe(false)
+    expect(gate.searchErrored([{ type: 'text' }])).toBe(false)
   })
 
   it('is empty when the turn paused mid-search — never ships "let me check"', () => {

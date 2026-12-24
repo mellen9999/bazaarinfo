@@ -85,7 +85,7 @@ describe('game-dossier', () => {
 
   it('formats a compact anchor line with meta, blurb and news', () => {
     const line = formatGameDossier(diablo, 'on stream')
-    expect(line.startsWith('Game on stream: Diablo IV (action/rpg; Blizzard Entertainment; 17 Oct, 2023; $49.99; metacritic 86)')).toBe(true)
+    expect(line.startsWith('Game on stream: Diablo IV (action/rpg; Blizzard Entertainment; 17 Oct, 2023; metacritic 86)')).toBe(true)
     expect(line).toContain('Join the fight for Sanctuary')
     expect(line).toContain('steam news: "Season 10 patch notes" (Sep 2); "Hotfix 2.4.1" (Aug 29)')
     expect(line.length).toBeLessThanOrEqual(520)

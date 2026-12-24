@@ -15,7 +15,7 @@ export { initSummarizer, initLearner, maybeFetchTwitchInfo, maybeUpdateMemo, may
 
 import { sanitize, plainDashes, stripInputEcho, stripLeadingAskEcho, dedupeUserEmote, isModelRefusal, hasHallucinatedStats, ASK_COUNT_LEAK, COT_LEAK, SCOPE_DODGE, SOURCE_LIE, SCHEDULE_DENIAL, SETTINGS_TALK } from './ai-sanitize'
 import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak, hasFabricatedDataRef, findFalseDenials, fixatedPhrases } from './ai-verify'
-import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, searchTools, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, SEARCH_FAILED_HINT, NO_LOOKUP_RE, NO_LOOKUP_HINT } from './ai-search-gate'
+import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, searchTools, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, searchErrored, SEARCH_FAILED_HINT, NO_LOOKUP_RE, NO_LOOKUP_HINT } from './ai-search-gate'
 import { notify } from './notify'
 import { repairTruncation, isStub, cutPageChrome, endsDangling, isWordSalad, cutDraftPrelude } from './ai-truncate'
 import { getChannelGame, getHotExchanges, getAiCooldown, getGlobalAiCooldown, recordUsage, cbIsOpen, cbRecordSuccess, cbRecordFailure, AI_VIP, isAiChannelEnabled, AI_MAX_QUEUE, cacheExchange, aiQueueDepth, acquireAiSlot, incrementQueue, decrementQueue, isOverDailyCap, isRepeatAbuse, isUserOverDailyAiCap, USER_CAP_LINE, noteUserAiRequest, getChannelRecentResponses, isLiveStateKnown, isChannelLive } from './ai-cache'
@@ -35,6 +35,9 @@ import { isEmote, isExactEmote } from './emotes'
 import { referentLines } from './ai-referent'
 import { prefetchMtg } from './mtg-price'
 import { cardFallback, findCardFaults } from './mtg-verify'
+import { isSteamAsk, prefetchSteam, steamLine } from './steam-price'
+import { findSteamFaults } from './steam-verify'
+import { dropRestated } from './ai-repeat'
 import { isQuoteAsk, drawQuote, quoteLine, quoteMissing } from './chat-quote'
 import { factsGameSubject } from './person-facts'
 import { personNeed } from './person-dossier'
@@ -403,9 +406,16 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   if (drawn) log(`ai: quote draw ${drawn.quote ? `${drawn.quote.user} ${drawn.quote.at.slice(0, 10)}` : 'none'}${drawn.wanted ? ` (from ${drawn.wanted})` : ''}${drawn.span ? ` [${drawn.span.label}]` : ''}`)
   // a card ask reads scryfall first (free, keyless, ~5s ceiling, fail-soft): a hit is the answer as
   // data, a miss is a note that stops the model guessing a game. any other ask returns at once.
-  const mtg = await prefetchMtg(query, referentLines(query, getRecent(ctx.channel, 8), { botName: (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase(), isEmote: isExactEmote }), ctx)
-    .catch((e) => { log(`mtg: lookup failed: ${(e as Error).message}`); return { section: '', result: null } })
-  const build = buildUserMessage(query, ctx, history, drawn ? quoteLine(drawn.quote, drawn.wanted, drawn.span) : undefined, mtg.section)
+  const pointsAt = referentLines(query, getRecent(ctx.channel, 8), { botName: (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase(), isEmote: isExactEmote })
+  const noCard = { section: '', result: null }
+  let mtg = isSteamAsk(query) ? noCard : await prefetchMtg(query, pointsAt, ctx)
+    .catch((e) => { log(`mtg: lookup failed: ${(e as Error).message}`); return noCard })
+  // a game's price comes from steam's own store, same contract. a hit replaces the card miss note
+  // (scryfall down: a card could share a game's name, so an ask that didn't say steam stays unanswered here)
+  const steam = mtg.result?.hit || mtg.result?.unavailable ? noCard : await prefetchSteam(query, pointsAt)
+    .catch((e) => { log(`steam: lookup failed: ${(e as Error).message}`); return noCard })
+  if (steam.result) mtg = noCard
+  const build = buildUserMessage(query, ctx, history, drawn ? quoteLine(drawn.quote, drawn.wanted, drawn.span) : undefined, steam.section || mtg.section)
   const { text: userMessage, hasGameData, isPasta, isCreative, isContinuation, isRememberReq, hasStats, contextSections } = build
   // web search: offered on a knowledge-shaped ask with no data behind it (ai-search-gate.ts).
   // the model still decides whether to use it; the hint rides in the user message so the
@@ -631,8 +641,8 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         }
         // the tool attempt died (timeout, upstream, a pause_turn with no answer): fall back to
         // the plain hedged path on a fresh clock — but never silently to memory.
-        if (!isUsable(single) || !finalText(single.data!.content)) {
-          log(`ai: search attempt ${single.status === 200 ? 'returned no answer' : `failed (${single.status})`}, plain retry`)
+        if (!isUsable(single) || !finalText(single.data!.content) || searchErrored(single.data!.content)) {
+          log(`ai: search attempt ${single.status === 200 ? 'returned nothing usable' : `failed (${single.status})`}, plain retry`)
           searchFellBack = true
           start = Date.now()
           deadline = REQUEST_DEADLINE
@@ -711,6 +721,13 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
       // a thought that trails off mid-clause ("…and then just..."): one retry to finish it,
       // then it ships — an unfinished true reply still beats none.
       if (!isCreative && endsDangling(result.text) && retry('Your reply trailed off mid-thought. Say the whole thing, finished, in fewer words.')) continue
+      // one fact told twice ("Left 4 Dead 2 is $9.99 on Steam. l4d2 is $9.99 on Steam"): keep one.
+      // a bit or a vibe may repeat itself on purpose, and a drawn quote is somebody's exact words
+      const once = isCreative || steerActive || drawn ? null : dropRestated(result.text)
+      if (once !== null) {
+        log(`ai: dropped a restated sentence ${JSON.stringify(result.text.slice(0, 120))}`)
+        result.text = once
+      }
       // reject hallucinated game stats when no game data was provided. unambiguous
       // Bazaar stat claims (keyword/tier/+X/+Y) are rejected even in creative/banter —
       // a roleplay reply that invents "+60 haste at gold tier" is still misinformation.
@@ -825,6 +842,12 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
           if (retry(`Wrong: you stated ${cardFaults.join(' and ')}, which the card lookup did not return. ${RETRY_TAIL}State only what the MTG section says, or say you don't have it.`)) continue
         }
         result.text = cardFallback(mtg.result)
+      }
+      // same for a steam price: anything steam didn't say, and the store's own line ships instead
+      const steamFaults = isCreative ? [] : findSteamFaults(result.text, query, steam.result)
+      if (steamFaults.length > 0) {
+        log(`ai: steam price claim not in the lookup (${steamFaults.join(' / ')}), using the lookup itself`)
+        result.text = steamLine(steam.result!)
       }
       const seenBoard = extractBoardLine(userMessage)
       if (seenBoard) {
