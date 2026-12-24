@@ -81,7 +81,7 @@ export function isWorldCupQuery(query: string): boolean {
 // pure parser over ESPN scoreboard JSON — used by fetchWorldCup and tests; no network.
 // an empty-but-well-formed events list is valid (off day) and cached, so we don't
 // refetch on every query; only a malformed payload returns null.
-export function parseScoreboard(raw: unknown): WcData | null {
+export function parseScoreboard(raw: unknown, max = MAX_MATCHES): WcData | null {
   try {
     const events = (raw as { events?: unknown })?.events
     if (!Array.isArray(events)) return null
@@ -124,7 +124,7 @@ export function parseScoreboard(raw: unknown): WcData | null {
         }
       }
       matches.push({ date: e.date, state, detail: String(st.shortDetail ?? '').trim(), teams: [teams[0], teams[1]], goals })
-      if (matches.length >= MAX_MATCHES) break
+      if (matches.length >= max) break
     }
     return { fetchedAt: new Date().toISOString(), matches }
   } catch {

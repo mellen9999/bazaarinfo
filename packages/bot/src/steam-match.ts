@@ -16,7 +16,12 @@ const SAME_GAME = /^(?:\d{3,}|enhanced|remastered|remake|definitive|complete|got
 const EXTRAS = /\b(?:soundtrack|demo|artbook|playtest|toolkit|pack|mod|server|season pass|editor|dlc)\b/i
 
 export const isShortForm = (t: string): boolean => t.toLowerCase().trim() in SHORT || /^(?=.*\d)(?=.*[a-z])[a-z\d]{3,6}$/i.test(t.trim())
-export const expandShort = (t: string): string => t.replace(/[a-z\d]+/gi, (w) => SHORT[w.toLowerCase()] ?? w)
+/** "silksong" becomes the full title, unless chat already typed the rest of it ("hollow knight silksong") */
+export const expandShort = (t: string): string => t.replace(/[a-z\d]+/gi, (w) => {
+  const full = SHORT[w.toLowerCase()]
+  const first = full?.split(/[^a-z\d]+/i)[0].toLowerCase()
+  return !full || (first !== w.toLowerCase() && t.toLowerCase().split(/[^a-z\d]+/).includes(first)) ? w : full
+})
 
 const words = (s: string): string[] =>
   s.toLowerCase().normalize('NFKD').replace(/[\p{M}'’®™©]/gu, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => NUMERALS[w] ?? w)

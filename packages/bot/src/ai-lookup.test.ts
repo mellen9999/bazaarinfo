@@ -232,8 +232,8 @@ describe('scryfall — a found card becomes a data section, a miss never guesses
     chatbuf.cleanupChannel(CH)
     const hit = await section(['Sela, Tal Shiar Paradox'], stub(() => json(card())).f)
     const miss = await section(['Nothing Here Matches'], stub(() => json({}, 404)).f)
-    expect(buildUserMessage('how much is that worth', { user: 'a_mod', channel: CH } as any, null, undefined, hit).contextSections.map((s) => s.name)).toContain('mtgPrice')
-    expect(buildUserMessage('how much is that worth', { user: 'a_mod', channel: CH } as any, null, undefined, miss).contextSections.map((s) => s.name)).toContain('mtgNote')
+    expect(buildUserMessage('how much is that worth', { user: 'a_mod', channel: CH } as any, null, undefined, { name: 'mtgPrice', text: hit }).contextSections.map((s) => s.name)).toContain('mtgPrice')
+    expect(buildUserMessage('how much is that worth', { user: 'a_mod', channel: CH } as any, null, undefined, { name: 'mtgNote', text: miss }).contextSections.map((s) => s.name)).toContain('mtgNote')
   })
 })
 

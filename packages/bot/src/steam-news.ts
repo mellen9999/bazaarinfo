@@ -72,3 +72,26 @@ export async function fetchSteamNews(appid: number, opts: NewsOpts = {}): Promis
     return []
   }
 }
+
+export interface DevPost { title: string; date: string; iso: string; /** the whole post, one entry per paragraph or list item */ lines: string[] }
+
+/** one app's posts with their full text, newest first. [] on any failure */
+export async function readPosts(appid: number, f: typeof fetch, signal: AbortSignal): Promise<DevPost[]> {
+  try {
+    const res = await f(`https://store.steampowered.com/feeds/news/app/${appid}/`, { headers: { 'User-Agent': UA }, signal })
+    return res.ok ? parsePosts(await res.text()) : []
+  } catch {
+    return []
+  }
+}
+
+/** rss xml → full posts. pure */
+export function parsePosts(xml: string): DevPost[] {
+  const items = parseNewsFeed(xml, { max: 10 })
+  const bodies = [...xml.matchAll(/<item>(.*?)<\/item>/gs)].filter((m) => /<title>/.test(m[1])).map((m) => /<description>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?<\/description>/s.exec(m[1])?.[1] ?? '')
+  return items.map((n, i) => ({
+    title: n.title.replace(/"/g, "'"), date: n.date, iso: n.iso,
+    lines: decodeEntities(bodies[i] ?? '').replace(/<\/?(?:p|li|br|h\d|div|ul|ol|tr)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ')
+      .split(/\n+/).map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l.length > 8),
+  }))
+}

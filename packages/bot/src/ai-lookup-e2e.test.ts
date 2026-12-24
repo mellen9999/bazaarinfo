@@ -56,11 +56,11 @@ describe('aiRespond — "how much is that worth" after a card was named', () => 
     expect(r?.text).toContain('Magic: The Gathering')
     expect(r?.text).not.toContain("don't have a reliable price")
     expect(anthropic).toHaveLength(2)
-    // first ask: tool on offer, referent resolved, scryfall's miss said out loud, firm hint
+    // first ask: tool on offer, referent resolved, scryfall's miss said out loud, the must-look-up hint
     expect(anthropic[0].tools).toBe(true)
     expect(anthropic[0].user).toContain('"Sela, Tal Shiar Paradox Hmmge"')
     expect(anthropic[0].user).toContain('has no card matching')
-    expect(anthropic[0].user).toContain('you DO have a search')
+    expect(anthropic[0].user).toContain('LIVE LOOKUP')
     // the retry carries the tool
     expect(anthropic[1].tools).toBe(true)
   })

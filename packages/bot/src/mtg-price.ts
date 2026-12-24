@@ -24,6 +24,10 @@ type Who = { channel: string; user: string }
 // the card each chat asked about last, so "what set is it" is looked up again, not remembered by the model
 const last = new Map<string, { name: string; code: string | null; user: string; at: number }>()
 export const forgetMtgCards = () => last.clear()
+/** chat moved on to something else, so "how much is that" no longer means the card */
+export const forgetMtgCard = (channel: string) => { last.delete(channel) }
+/** a real card grounds the answer; a "found nothing" note does not */
+export const mtgSectionName = (r: MtgResult | null) => (r?.hit ? 'mtgPrice' : 'mtgNote')
 
 const noThe = (s: string) => norm(s).replace(/^(?:the|an?) /, '')
 
@@ -149,8 +153,7 @@ export function mtgTargets(query: string, lines: string[], who?: Who): { targets
 const usd = (label: string, v: string | null) => (v ? `${label} $${v}` : '')
 const prices = (h: MtgCard) => [usd('usd', h.usd), usd('foil', h.foil), usd('etched', h.etched)].filter(Boolean).join(', ')
 
-/** a section starting with this carries a real card (grounds the answer); any other mtg section is a note */
-export const MTG_HIT_HEAD = '\nMTG card price'
+const MTG_HIT_HEAD = '\nMTG card price'
 
 /** the prompt section: the card as data on a hit, a "found nothing, don't guess" note otherwise */
 export function mtgSection(r: MtgResult, priceOnly = true): string {

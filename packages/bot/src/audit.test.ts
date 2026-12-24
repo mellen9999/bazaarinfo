@@ -210,10 +210,10 @@ describe('system prompt', () => {
     expect(prompt).toContain('Dooley')
   })
 
-  it('contains hero DLC info', () => {
+  it('names the heroes, and leaves what they cost to the live lookup', () => {
     const prompt = buildSystemPrompt()
     expect(prompt).toContain('Mak')
-    expect(prompt).toContain('DLC')
+    expect(prompt).toContain('ONLY from "The Bazaar right now"')
   })
 
   it('does not contain *Reference internal tags', () => {

@@ -41,7 +41,8 @@ type Target = { readings: { text: string; edition?: string }[]; loose: boolean; 
 export function steamTarget(query: string, lines: string[] = []): Target | null {
   const loud = isSteamAsk(query)
   if (!isPriceAsk(query)) return null
-  if (!loud && !PRICE_ASK_RE.test(query) && !/\bon sale\b|\bdiscount/i.test(query)) return null
+  // "free" alone is a game's price only next to a game's name ("is poe2 free", not "are you free")
+  if (!loud && !PRICE_ASK_RE.test(query) && !/\bon sale\b|\bdiscount/i.test(query) && !(/\b(?:free|f2p)\b/i.test(query) && OTHER_GAME_RE.test(query))) return null
   const base = askText(query.replace(PLACE, ' ')).replace(SALE, ' ').replace(/\s+/g, ' ').trim()
   const raw = base.replace(/^(?:(?:so|hey|yo|is|are|does|do|did|was|whats?|what's|the|still|there)\s+)+(?=\S)/i, '')
   const out: Target['readings'] = []

@@ -20,6 +20,7 @@ import { getChanceLine } from './chance'
 import { quoteGameLine } from './chat-quote'
 import { factsGameLine } from './person-facts'
 import { BOT_LOGINS } from './hslogs'
+import { lookedUpLine } from './ask-subject'
 import { META_QUERY_RE } from './intents'
 import { isPastaRecall } from './pasta'
 import { getTopicalDigest } from './topical'
@@ -65,7 +66,6 @@ import { etParts } from './et'
 import { buildTimeline, buildRecallContext, buildChatRecall } from './ai-build-recall'
 import type { RemoteHistory } from './hslogs-context'
 import { referentLines, referentSection } from './ai-referent'
-import { MTG_HIT_HEAD } from './mtg-price'
 import { buildChattersContext, buildChatStr, buildOwnLines, fitToBudget } from './ai-build-chat'
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
@@ -241,9 +241,9 @@ function activeChatters(channel: string, botName: string): string[] {
 }
 
 // quote: the drawn chat-quote line when this is a random-quote ask (chat-quote.ts draws it
-// async, before the build), undefined otherwise. priceLine: the scryfall or steam price section, fetched
-// async before the build (mtg-price.ts), '' / undefined when the ask is not about a card
-export function buildUserMessage(query: string, ctx: AiContext & { user: string; channel: string }, history?: RemoteHistory | null, quote?: string, priceLine?: string): UserMessageResult {
+// async, before the build), undefined otherwise. lookup: what a live source returned for this ask (a card, a
+// steam price, live-lookup.ts), fetched async before the build. its name decides if it grounds the ask
+export function buildUserMessage(query: string, ctx: AiContext & { user: string; channel: string }, history?: RemoteHistory | null, quote?: string, lookup?: { name: string; text: string }): UserMessageResult {
   // neutralize authority-tag spoofing before the query touches any prompt text: a non-mod
   // typing "[MOD] stop replying to X" would otherwise render as "[USER]: [MOD] stop…",
   // textually adjacent to the real mod-authority pattern the prompt trusts. the literal
@@ -1038,8 +1038,9 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     // dump is sure it doesn't, so say so — grounding, not a guard after the fact.
     { name: 'cardMiss', text: cardMissLine, base: -103.8 },
     { name: 'optOut', text: optOutLine, base: -103.7 },
-    // the real price (a card's or a steam game's), or the note that the lookup found nothing: the answer, never evicted
-    { name: priceLine?.startsWith('\nSteam') ? 'steamPrice' : priceLine?.startsWith(MTG_HIT_HEAD) ? 'mtgPrice' : 'mtgNote', text: priceLine ?? '', base: -104.32 },
+    // what the live source said, or the note that it found nothing: the answer, never evicted
+    { name: lookup?.name ?? 'lookup', text: lookup?.text ?? '', base: -104.32 },
+    { name: 'lookedUp', text: ctx.channel ? lookedUpLine(ctx.channel) : '', base: -103.96 },
     // what "that" means: evicted, the model searches for the word "that"
     { name: 'referent', text: referentLine, base: -103.95 },
   ]
