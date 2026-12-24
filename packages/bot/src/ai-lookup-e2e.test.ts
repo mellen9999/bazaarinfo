@@ -62,4 +62,24 @@ describe('aiRespond — "how much is that worth" after a card was named', () => 
     // the retry carries the tool
     expect(anthropic[1].tools).toBe(true)
   })
+
+  it('a bare "what is that" has no price word, but its resolved referent still earns the firm search-first hint', async () => {
+    chatbuf.cleanupChannel(CH)
+    chatbuf.record(CH, 'viewer_a', 'anyone tried the Hollow Knight Silksong dlc')
+    chatbuf.record(CH, 'a_mod', '!b what is that')
+    anthropic = []
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body))
+      anthropic.push({ tools: !!body.tools, user: String(body.messages[0].content) })
+      return reply([
+        { type: 'server_tool_use', id: 's2', name: 'web_search', input: { query: 'silksong dlc' } },
+        { type: 'web_search_tool_result', tool_use_id: 's2', content: [] },
+        { type: 'text', text: 'Silksong is the sequel to Hollow Knight, out now.' },
+      ], 1)
+    }) as unknown as typeof fetch
+    const r = await aiRespond('what is that', { user: 'a_mod', channel: CH, direct: true, isMod: true } as any)
+    expect(r?.text).toContain('Silksong')
+    expect(anthropic[0].user).toContain('Referent:')
+    expect(anthropic[0].user).toContain('you DO have a search')
+  })
 })
