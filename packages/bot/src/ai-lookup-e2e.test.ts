@@ -9,7 +9,9 @@ const { initDb } = await import('./db')
 const { loadStore } = await import('./store')
 const { enableAiForChannel } = await import('./ai-cache')
 const { resetHardStopForTests } = await import('./ai-http')
-const { resetMtgCache } = await import('./mtg-price')
+const { resetMtgCache } = await import('./mtg-api')
+const { fakeScryfall } = await import('./mtg-fake')
+const { getWebSearchesToday } = await import('./db')
 const chatbuf = await import('./chatbuf')
 const { aiRespond } = await import('./ai')
 
@@ -24,7 +26,7 @@ beforeAll(async () => {
   initDb(':memory:')
   await loadStore()
   resetHardStopForTests()
-  resetMtgCache()
+  resetMtgCache([{ code: 'all', name: 'Alliances' }])
   enableAiForChannel(CH, false)
 })
 afterAll(() => { globalThis.fetch = realFetch })
@@ -81,5 +83,55 @@ describe('aiRespond — "how much is that worth" after a card was named', () => 
     expect(r?.text).toContain('Silksong')
     expect(anthropic[0].user).toContain('Referent:')
     expect(anthropic[0].user).toContain('you DO have a search')
+  })
+})
+
+// live 2026-12-24, word for word: the card was "not found" (it is Alliances #28), then "card #0".
+describe('aiRespond — the alliances force of will chat', () => {
+  const asker = { user: 'mellen', channel: CH, direct: true, isMod: true } as any
+  const HINT = 'which the card lookup did not return'
+  /** the model says these in turn; scryfall is the fake one */
+  const model = (...says: string[]) => {
+    const { f } = fakeScryfall()
+    anthropic = []
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (String(url).includes('scryfall.com')) return f(url as any, init)
+      const body = JSON.parse(String(init?.body))
+      if (!String(url).includes('anthropic.com') || !JSON.stringify(body.messages).includes('[USER]')) return new Response('{}', { status: 500 })
+      anthropic.push({ tools: !!body.tools, user: String(body.messages[0].content), last: String(body.messages.at(-1).content) } as any)
+      return reply([{ type: 'text', text: says[Math.min(anthropic.length, says.length) - 1] }])
+    }) as unknown as typeof fetch
+  }
+
+  it('gives the Alliances price, then the set, from the lookup, with no paid search', async () => {
+    chatbuf.cleanupChannel(CH)
+    resetMtgCache()
+    const before = getWebSearchesToday()
+    chatbuf.record(CH, 'mellen', '!b whats alliances force of will worth')
+    model('Force of Will from Alliances, the Magic: The Gathering card, sits at $69.81')
+    const first = await aiRespond('whats alliances force of will worth', asker)
+    expect(first?.text).toContain('$69.81')
+    expect(anthropic).toHaveLength(1)
+    expect(anthropic[0].user).toContain('name="Force of Will" game=Magic: The Gathering set="Alliances" (ALL) collector number=28')
+    expect(anthropic[0].user).toContain('usd $69.81')
+
+    chatbuf.record(CH, 'bazaarinfo', first!.text)
+    chatbuf.record(CH, 'mellen', '!b what set is it i forget')
+    model('Force of Will is card #0 in the Alliances set', "that one's from Alliances, card #28")
+    const second = await aiRespond('what set is it i forget', asker)
+    expect(anthropic[0].user).toContain('set="Alliances" (ALL) collector number=28')
+    expect((anthropic[1] as any).last).toContain(`card number 0, ${HINT}`)
+    expect(second?.text).toContain('#28')
+    // free lookup, so the paid search is never even offered
+    expect(anthropic.some((a) => a.tools)).toBe(false)
+    expect(getWebSearchesToday()).toBe(before)
+  })
+
+  it('a model that keeps denying the card costs one retry, then the lookup answers for it', async () => {
+    chatbuf.cleanupChannel(CH)
+    model('found nothing - Scryfall\'s got no Magic card named "Alliances Force of Will." Alliances set doesn\'t have it')
+    const r = await aiRespond('whats alliances force of will worth', asker)
+    expect(anthropic).toHaveLength(2)
+    expect(r?.text).toBe('Force of Will, Alliances #28 (uncommon): $69.81')
   })
 })

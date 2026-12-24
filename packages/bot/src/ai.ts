@@ -33,7 +33,8 @@ import { findWrongRolls } from './dice'
 import { findWrongChance } from './chance'
 import { isEmote, isExactEmote } from './emotes'
 import { referentLines } from './ai-referent'
-import { PRICE_ASK_RE, prefetchMtgPrice } from './mtg-price'
+import { prefetchMtg } from './mtg-price'
+import { cardFallback, findCardFaults } from './mtg-verify'
 import { isQuoteAsk, drawQuote, quoteLine, quoteMissing } from './chat-quote'
 import { factsGameSubject } from './person-facts'
 import { personNeed } from './person-dossier'
@@ -400,12 +401,11 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
     quoteAsk ? drawQuote(ctx.channel, ctx.displayQuery ?? query, { asker: ctx.user }) : null,
   ])
   if (drawn) log(`ai: quote draw ${drawn.quote ? `${drawn.quote.user} ${drawn.quote.at.slice(0, 10)}` : 'none'}${drawn.wanted ? ` (from ${drawn.wanted})` : ''}${drawn.span ? ` [${drawn.span.label}]` : ''}`)
-  // a card price ask reads scryfall first (free, keyless, ~3s ceiling, fail-soft): a hit is the answer
-  // as data, a miss is a note that stops the model guessing a game. only price asks pay the hop.
-  const mtgLine = PRICE_ASK_RE.test(query)
-    ? await prefetchMtgPrice(query, referentLines(query, getRecent(ctx.channel, 8), { botName: (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase(), isEmote: isExactEmote })).catch(() => '')
-    : ''
-  const build = buildUserMessage(query, ctx, history, drawn ? quoteLine(drawn.quote, drawn.wanted, drawn.span) : undefined, mtgLine)
+  // a card ask reads scryfall first (free, keyless, ~5s ceiling, fail-soft): a hit is the answer as
+  // data, a miss is a note that stops the model guessing a game. any other ask returns at once.
+  const mtg = await prefetchMtg(query, referentLines(query, getRecent(ctx.channel, 8), { botName: (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase(), isEmote: isExactEmote }), ctx)
+    .catch((e) => { log(`mtg: lookup failed: ${(e as Error).message}`); return { section: '', result: null } })
+  const build = buildUserMessage(query, ctx, history, drawn ? quoteLine(drawn.quote, drawn.wanted, drawn.span) : undefined, mtg.section)
   const { text: userMessage, hasGameData, isPasta, isCreative, isContinuation, isRememberReq, hasStats, contextSections } = build
   // web search: offered on a knowledge-shaped ask with no data behind it (ai-search-gate.ts).
   // the model still decides whether to use it; the hint rides in the user message so the
@@ -574,6 +574,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   // never lose a budget slot to punctuation.
   let styleRetried = false
   let clockRetried = false
+  let cardRetried = false
   // the reply said "can't look it up" with the tool on offer and unused: one retry that gets the tool
   let lookupRetried = false
   let forceSearch = false
@@ -721,7 +722,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
       // …or the channel is live on a non-bazaar title and the ask isn't a bazaar term:
       // "how much hp does the act 2 boss have" during a diablo stream is about diablo.
       const isOtherGame = !hasGameData && (OTHER_GAME_RE.test(query) || liveOther)
-      if (!hasGameData && hasHallucinatedStats(result.text, isCreative, isOtherGame || searched > 0)) {
+      if (!hasGameData && hasHallucinatedStats(result.text, isCreative, isOtherGame || searched > 0 || !!mtg.result?.hit)) {
         log(`ai: hallucinated stats without game data, retrying (attempt ${attempt + 1})`)
         if (retry(`You invented specific game numbers without data. ${RETRY_TAIL}Answer without citing specific damage/HP/percentage values.`)) continue
         log('ai: hallucinated stats retries exhausted — returning null for clean fallback')
@@ -813,6 +814,17 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         log(`ai: claimed it cannot look it up with search on offer, retrying with the tool (attempt ${attempt + 1})`)
         retry(NO_LOOKUP_HINT)
         continue
+      }
+      // a Magic card answer is held to what scryfall returned: one retry names the invented part,
+      // then the lookup's own words ship instead. never a second paid retry, never a made-up fact.
+      const cardFaults = isCreative ? [] : findCardFaults(result.text, query, mtg.result, searched > 0)
+      if (cardFaults.length > 0) {
+        log(`ai: card claim not in the lookup (${cardFaults.join(' / ')}), ${cardRetried ? 'using the lookup itself' : 'retrying'} (attempt ${attempt + 1})`)
+        if (!cardRetried) {
+          cardRetried = true
+          if (retry(`Wrong: you stated ${cardFaults.join(' and ')}, which the card lookup did not return. ${RETRY_TAIL}State only what the MTG section says, or say you don't have it.`)) continue
+        }
+        result.text = cardFallback(mtg.result)
       }
       const seenBoard = extractBoardLine(userMessage)
       if (seenBoard) {

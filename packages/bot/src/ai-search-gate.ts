@@ -139,7 +139,7 @@ export const GROUNDING_SECTIONS: ReadonlySet<string> = new Set([
 // bazaar item, "when does the poe2 league start" hit the stream schedule — and would close
 // the gate on exactly the asks it exists for.
 const OTHER_GAME_GROUNDING: ReadonlySet<string> = new Set([
-  'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices', 'poe2Patch', 'triviaRef', 'triviaStandings', 'self',
+  'hs', 'hsCards', 'hsBoard', 'guildrun', 'grNews', 'poe2', 'poe2Prices', 'poe2Patch', 'triviaRef', 'triviaStandings', 'self', 'mtgPrice',
 ])
 // poe2 data says what a thing IS (a unique's mods, a gem's text, today's price) — it is the
 // whole answer to a lookup and none of the answer to "is it good": that is a meta take, and
