@@ -310,7 +310,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
 
   // world cup queries: refresh the scoreboard BEFORE building context so a live score
   // answer reflects the pitch. TTL-gated no-op when fresh; fail-soft, never throws.
-  if (isWorldCupQuery(query)) await refreshWorldCupIfNeeded()
+  if (isWorldCupQuery(query)) await refreshWorldCupIfNeeded(query)
 
   // weather queries: geocode + fetch live conditions BEFORE building context, same
   // contract as world cup — TTL-gated no-op when fresh; fail-soft, never throws.
@@ -1059,7 +1059,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         cacheExchange(ctx.user, loggedQuery, result.text, ctx.channel, !titleAsk)
         // what "that" means next: the thing just looked up. a card keeps its own memory (mtg-price.ts)
         const about = live?.subject ?? steam.result?.hit?.name ?? subject?.name ?? null
-        if (live || searched > 0 || steam.result?.hit) noteLookedUp(ctx.channel, result.text)
+        if (live || searched > 0 || steam.result?.hit || contextSections.some((x) => x.name === 'worldCup')) noteLookedUp(ctx.channel, result.text)
         if (about || searched > 0) noteSubject(ctx.channel, subject && !about ? subject.ask : loggedQuery, result.text, about)
         else if (mtg.result?.hit) dropSubject(ctx.channel)
         // fire-and-forget memo + fact extraction (force both on identity requests)

@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'bun:test'
-import { __setWorldCupCacheForTest, getWorldCupLine, isWorldCupQuery, parseScoreboard } from './worldcup'
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test'
+import { __resetWorldCupForTest, __setWorldCupCacheForTest, cupYear, fetchWorldCup, getWorldCupLine, isWorldCupQuery, nextCupLine, parseScoreboard, refreshWorldCupIfNeeded } from './worldcup'
 import type { WcData } from './worldcup'
 
 // fixture trimmed from a real ESPN fifa.world scoreboard payload (2026-07-03):
@@ -152,5 +152,88 @@ describe('getWorldCupLine', () => {
   it('stays well under budget — terse enough to never crowd the context', () => {
     __setWorldCupCacheForTest(freshCache())
     expect(getWorldCupLine('world cup scores').length).toBeLessThan(700)
+  })
+})
+
+// ESPN as it answers since late 2026: a day, or a whole year, and 400 for a range
+describe('reading ESPN', () => {
+  const realFetch = globalThis.fetch
+  const match = (date: string, slug: string, state: string, a: [string, number], b: [string, number], scorer?: string) => ({
+    date, season: { slug },
+    competitions: [{
+      status: { type: { state, shortDetail: state === 'post' ? 'FT' : state === 'in' ? "61'" : 'Scheduled' } },
+      competitors: [a, b].map(([name, score], i) => ({ homeAway: i ? 'away' : 'home', team: { id: String(i), displayName: name, shortDisplayName: name === 'United States' ? 'USA' : name }, score: String(score), winner: state === 'post' && score === Math.max(a[1], b[1]) })),
+      details: scorer ? [{ scoringPlay: true, clock: { displayValue: "106'" }, team: { id: '0' }, athletesInvolved: [{ displayName: scorer }] }] : [],
+    }],
+  })
+  const CUP = [
+    match('2026-06-13T01:00Z', 'group-stage', 'post', ['United States', 4], ['Paraguay', 1]),
+    match('2026-07-15T01:00Z', 'semifinals', 'post', ['France', 0], ['Spain', 2]),
+    match('2026-07-15T19:00Z', 'semifinals', 'in', ['England', 1], ['Argentina', 0]),
+    match('2026-07-18T21:00Z', '3rd-place-match', 'pre', ['France', 0], ['England', 0]),
+  ]
+  const DONE = [...CUP.slice(0, 2), match('2026-07-15T19:00Z', 'semifinals', 'post', ['England', 1], ['Argentina', 2]), match('2026-07-18T21:00Z', '3rd-place-match', 'post', ['France', 4], ['England', 6]), match('2026-07-19T19:00Z', 'final', 'post', ['Spain', 1], ['Argentina', 0], 'Ferran Torres')]
+  let asked: string[] = []
+  const espn = (cup: any[], down = '') => {
+    globalThis.fetch = (async (url: string) => {
+      const d = new URL(String(url)).searchParams.get('dates')!
+      asked.push(d)
+      if (d.includes('-') || (down && d === down)) return new Response('{"code":400}', { status: 400 })
+      const events = d.length === 4 ? (d === '2026' ? cup : []) : cup.filter((m) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(Date.parse(m.date)).replace(/-/g, '') === d)
+      return new Response(JSON.stringify({ events }))
+    }) as unknown as typeof fetch
+  }
+  beforeEach(() => { __resetWorldCupForTest(); asked = [] })
+  afterEach(() => { globalThis.fetch = realFetch; setSystemTime(); __resetWorldCupForTest() })
+
+  it('asks for single days, and only a day in play is asked again', async () => {
+    setSystemTime(new Date('2026-07-15T20:00:00Z'))
+    espn(CUP)
+    expect((await fetchWorldCup())!.matches.map((m) => m.teams[0].name)).toEqual(['France', 'England'])
+    expect(asked).toEqual(['20260714', '20260715', '20260716', '20260717'])
+    asked = []
+    await fetchWorldCup()
+    expect(asked).toEqual(['20260715'])
+    expect(getWorldCupLine('any soccer today')).toContain('England 1-0 Argentina (LIVE 61\'')
+  })
+  it('a day that failed is no answer, not an empty one', async () => {
+    setSystemTime(new Date('2026-07-15T20:00:00Z'))
+    espn(CUP, '20260716')
+    expect(await fetchWorldCup()).toBeNull()
+  })
+  it('after it ends the tournament still answers: winner, scorer, one team, a team that was not in it', async () => {
+    setSystemTime(new Date('2026-12-24T20:00:00Z'))
+    espn(DONE)
+    const ask = async (q: string) => { await refreshWorldCupIfNeeded(q); return getWorldCupLine(q) }
+    expect(await ask('who won the world cup')).toMatch(/over: Spain are the champions(?!.*Ferran Torres)/s) // scorers only when asked
+    expect(await ask('who scored in the world cup final')).toContain("final, Jul 19: Spain 1-0 Argentina (FT, Spain won; goals: Ferran Torres 1 for Spain (106'))")
+    const usa = await ask('how did the usa do in the world cup')
+    expect(usa).toContain('group stage, Jun 12: United States 4-1 Paraguay')
+    expect(usa).not.toContain('France 4-6')
+    expect(await ask('how did france do in the world cup')).toContain('France: played 2, won 0, drew 0, lost 2, last match in the third place match')
+    expect(await ask('how did italy do in the world cup')).toContain('Teams that played in it: USA, Paraguay, France, Spain, England, Argentina.')
+    expect(asked.filter((d) => d === '2026')).toHaveLength(1) // read once, kept
+  })
+  it('what this board cannot answer gets no section, so it is searched', async () => {
+    setSystemTime(new Date('2026-12-24T20:00:00Z'))
+    espn(DONE)
+    for (const q of ['when is the next world cup', 'who won the womens world cup', 'who won the cricket world cup', 'how many world cups has brazil won', 'who won the 2023 world cup', 'who won the 2022 world cup', 'fifa 26 price', 'any soccer today', 'did france win']) {
+      await refreshWorldCupIfNeeded(q)
+      expect([q, getWorldCupLine(q)]).toEqual([q, ''])
+    }
+  })
+  it('the next one is named by year, so a search does not find the last one', () => {
+    expect(nextCupLine('when is the next world cup', Date.parse('2026-12-24'))).toContain('The next one is in 2030')
+    expect(nextCupLine('when is the next world cup', Date.parse('2026-03-01'))).toBe('')
+    expect(nextCupLine('when is the next world cup game', Date.parse('2026-12-24'))).toBe('')
+  })
+  it('shootout kicks are not goals', () => {
+    const m = match('2026-07-19T19:00Z', 'final', 'post', ['Spain', 1], ['Argentina', 1], 'Ferran Torres') as any
+    m.competitions[0].details.push({ ...m.competitions[0].details[0], shootout: true })
+    expect(parseScoreboard({ events: [m] })!.matches[0].goals).toHaveLength(1)
+  })
+  it('picks the tournament', () => {
+    const now = Date.parse('2027-03-01T00:00:00Z')
+    expect(['who won the world cup', 'who won the 2022 world cup', 'who won the 2023 world cup', 'who won the 2030 world cup'].map((q) => cupYear(q, now))).toEqual([2026, 2022, null, null])
   })
 })

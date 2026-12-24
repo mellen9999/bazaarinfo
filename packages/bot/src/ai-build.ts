@@ -5,7 +5,7 @@ import { getPatchInfo } from './patch'
 import { getOfficialEventLine } from './official-posts'
 import { OVERLAY, isOverlayFresh, resolvePatch, selectNotes, patchScope, newCardNote } from './patch-notes'
 import { exact, isMissingCardName, getHeroNames, getItems } from './store'
-import { getWorldCupLine } from './worldcup'
+import { getWorldCupLine, nextCupLine } from './worldcup'
 import { isHsRatingQuery, extractSubject, hsContext } from './hs'
 import { isHsCardQuery, isHsCardIntent, isHearthstoneCategory, hsCardContext } from './hs-cards'
 import { isGrQuery, isGrIntent, isGuildrunCategory, grContext, grKeywordCard } from './guildrun'
@@ -992,6 +992,7 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     { name: 'patchNotes', text: notesLine, base: -107.5, trunc: true },
     // world cup scoreboard is the direct answer when it fires — same never-evict tier
     { name: 'worldCup', text: worldCupLine, base: -107 },
+    { name: 'worldCupNote', text: nextCupLine(query), base: -107 },
     // next-stream prediction — direct answer to "when's the stream", never-evict tier
     { name: 'schedule', text: scheduleLine, base: -106 },
     // fortnite friday countdown — exact, direct answer when it fires
