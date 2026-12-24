@@ -494,14 +494,24 @@ describe('older history keeps lore and person dossiers grounded', () => {
 
   it('a whole-history sample reads from points spread between first and last day', async () => {
     withKey()
+    const asked: number[] = []
     impl = async (url) => {
       if (url.includes('/profile')) return ok({ exists: true, username: 'busy', first_seen: '2026-04-24', last_seen: '2026-12-22', messages: 9000, active_days: 200 })
       const from = new URL(url).searchParams.get('from')!
+      asked.push(Date.parse(from))
       return ok([row('busy', `said this around ${from.slice(0, 7)}`, from)])
     }
     const r = await ctx.prefetchHistory('c', { user: 'busy', userSpread: 20 }, 3000)
-    const months = new Set(r?.userSpread?.map((x) => x.timestamp.slice(0, 7)))
-    expect(months.size).toBeGreaterThanOrEqual(4) // five points across ~8 months, not one window
+    // one random point in each fifth of the history. which month it lands in is luck, so count fifths
+    const first = Date.parse('2026-04-24T00:00:00.000Z')
+    const span = Date.parse('2026-12-22T23:59:59.999Z') - first
+    expect(asked).toHaveLength(5)
+    asked.sort((x, y) => x - y).forEach((t, i) => {
+      // 1ms of slack: the timestamps are rounded to whole milliseconds
+      expect(t).toBeGreaterThanOrEqual(first + (i / 5) * span - 1)
+      expect(t).toBeLessThanOrEqual(first + ((i + 1) / 5) * span + 1)
+    })
+    expect(r?.userSpread?.length).toBeGreaterThanOrEqual(3)
     for (let i = 0; i < 25; i++) db.logChat('c', 'busy', `fresh line ${i}`)
     db.flushWrites()
     const d = buildPersonDossier('busy', 'c', r)
