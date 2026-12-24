@@ -15,7 +15,7 @@ export { initSummarizer, initLearner, maybeFetchTwitchInfo, maybeUpdateMemo, may
 
 import { sanitize, plainDashes, stripInputEcho, stripLeadingAskEcho, dedupeUserEmote, isModelRefusal, hasHallucinatedStats, ASK_COUNT_LEAK, COT_LEAK, SCOPE_DODGE, SOURCE_LIE, SCHEDULE_DENIAL, SETTINGS_TALK } from './ai-sanitize'
 import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak, hasFabricatedDataRef, findFalseDenials, fixatedPhrases } from './ai-verify'
-import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, searchTools, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, SEARCH_FAILED_HINT } from './ai-search-gate'
+import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, searchTools, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, SEARCH_FAILED_HINT, NO_LOOKUP_RE, NO_LOOKUP_HINT } from './ai-search-gate'
 import { notify } from './notify'
 import { repairTruncation, isStub, cutPageChrome, endsDangling, isWordSalad, cutDraftPrelude } from './ai-truncate'
 import { getChannelGame, getHotExchanges, getAiCooldown, getGlobalAiCooldown, recordUsage, cbIsOpen, cbRecordSuccess, cbRecordFailure, AI_VIP, isAiChannelEnabled, AI_MAX_QUEUE, cacheExchange, aiQueueDepth, acquireAiSlot, incrementQueue, decrementQueue, isOverDailyCap, isRepeatAbuse, isUserOverDailyAiCap, USER_CAP_LINE, noteUserAiRequest, getChannelRecentResponses, isLiveStateKnown, isChannelLive } from './ai-cache'
@@ -31,7 +31,9 @@ import { isWeatherQuery, refreshWeatherIfNeeded } from './weather'
 import { CLOCK_HEAD, refreshClockIfNeeded } from './clock'
 import { findWrongRolls } from './dice'
 import { findWrongChance } from './chance'
-import { isEmote } from './emotes'
+import { isEmote, isExactEmote } from './emotes'
+import { referentLines } from './ai-referent'
+import { PRICE_ASK_RE, prefetchMtgPrice } from './mtg-price'
 import { isQuoteAsk, drawQuote, quoteLine, quoteMissing } from './chat-quote'
 import { factsGameSubject } from './person-facts'
 import { personNeed } from './person-dossier'
@@ -398,7 +400,12 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
     quoteAsk ? drawQuote(ctx.channel, ctx.displayQuery ?? query, { asker: ctx.user }) : null,
   ])
   if (drawn) log(`ai: quote draw ${drawn.quote ? `${drawn.quote.user} ${drawn.quote.at.slice(0, 10)}` : 'none'}${drawn.wanted ? ` (from ${drawn.wanted})` : ''}${drawn.span ? ` [${drawn.span.label}]` : ''}`)
-  const build = buildUserMessage(query, ctx, history, drawn ? quoteLine(drawn.quote, drawn.wanted, drawn.span) : undefined)
+  // a card price ask reads scryfall first (free, keyless, ~3s ceiling, fail-soft): a hit is the answer
+  // as data, a miss is a note that stops the model guessing a game. only price asks pay the hop.
+  const mtgLine = PRICE_ASK_RE.test(query)
+    ? await prefetchMtgPrice(query, referentLines(query, getRecent(ctx.channel, 8), { botName: (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase(), isEmote: isExactEmote })).catch(() => '')
+    : ''
+  const build = buildUserMessage(query, ctx, history, drawn ? quoteLine(drawn.quote, drawn.wanted, drawn.span) : undefined, mtgLine)
   const { text: userMessage, hasGameData, isPasta, isCreative, isContinuation, isRememberReq, hasStats, contextSections } = build
   // web search: offered on a knowledge-shaped ask with no data behind it (ai-search-gate.ts).
   // the model still decides whether to use it; the hint rides in the user message so the
@@ -434,7 +441,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   const fancyDirective = fancyStyle
     ? `${userMessage}\n\n[Write the reply in PLAIN ASCII letters and digits only — no unicode, fancy, or special characters. A fancy font is applied automatically afterward, so do not stylize it yourself.]`
     : userMessage
-  const messages: unknown[] = [{ role: 'user', content: offerSearch ? `${fancyDirective}\n\n${searchHint(query, liveOther)}` : fancyDirective }]
+  const messages: unknown[] = [{ role: 'user', content: offerSearch ? `${fancyDirective}\n\n${searchHint(query, liveOther, contextSections.some((x) => x.name === 'referent'))}` : fancyDirective }]
   let start = Date.now()
   // hard cap on one request's total time. this is THE latency lever: when Anthropic is slow,
   // all AI_MAX_CONCURRENT slots sit at this deadline and a queue builds — every queued request
@@ -567,6 +574,9 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   // never lose a budget slot to punctuation.
   let styleRetried = false
   let clockRetried = false
+  // the reply said "can't look it up" with the tool on offer and unused: one retry that gets the tool
+  let lookupRetried = false
+  let forceSearch = false
   try {
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
       // deadline hit = upstream is slow/stuck. count it toward the circuit breaker
@@ -583,7 +593,8 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
       // the tool is offered on the first attempt only; a guard retry re-asks without it and
       // with the searched answer already in the messages, so the facts carry over. no hedge on
       // a tool turn — a hedge would run the search twice.
-      const useTools = offerSearch && attempt === 0 && !searchFellBack
+      const useTools = offerSearch && (attempt === 0 || forceSearch) && !searchFellBack
+      forceSearch = false
       const body = {
         model,
         max_tokens: useTools ? SEARCH_MAX_TOKENS : effectiveMaxTokens,
@@ -795,6 +806,13 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         if (retry('Blocked: you talked about searching. Just answer — never say whether you searched or needed to.')) continue
         result.text = stripSearchTalk(result.text)
         if (!result.text) return miss('search_talk_blocked')
+      }
+      if (offerSearch && searched === 0 && !lookupRetried && !searchFellBack && attempt < MAX_RETRIES - 1 && NO_LOOKUP_RE.test(result.text)) {
+        lookupRetried = true
+        forceSearch = true
+        log(`ai: claimed it cannot look it up with search on offer, retrying with the tool (attempt ${attempt + 1})`)
+        retry(NO_LOOKUP_HINT)
+        continue
       }
       const seenBoard = extractBoardLine(userMessage)
       if (seenBoard) {

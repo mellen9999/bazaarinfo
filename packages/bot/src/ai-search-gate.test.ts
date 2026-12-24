@@ -250,7 +250,7 @@ describe('live other-game asks (the stream is the game)', () => {
 
   it('the firm other-game hint rides a live ask, the plain one does not', () => {
     expect(gate.searchHint('how much is a divine', true)).toMatch(/out of date/)
-    expect(gate.searchHint('how much is a divine')).toBe(gate.SEARCH_HINT)
+    expect(gate.searchHint('how much is a divine')).not.toMatch(/out of date/)
     expect(gate.searchHint('when is blizzcon 2026', false)).toBe(gate.SEARCH_HINT)
   })
 
