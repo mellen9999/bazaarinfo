@@ -48,6 +48,9 @@ function pickMany<T>(xs: T[], n: number, rng: Rng): T[] {
   return out
 }
 
+/** a coin flip: its words ("rigged", "tails") name no card */
+export const isCoinAsk = (query: string): boolean => COIN.test(query)
+
 /** "a, b, or c" → [a, b, c]; null when it isn't a short list */
 export function parseOptions(query: string): string[] | null {
   const seg = OPTIONS_FROM.exec(query)?.[1]

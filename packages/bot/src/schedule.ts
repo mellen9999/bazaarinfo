@@ -326,7 +326,7 @@ export function formatSchedule(channel: string, pred: Prediction, now: number, l
 // holiday" was a real ask that fell through (STREAM_WORD_RE required "back on"). guarded both
 // directions against the "back to X" idiom ("go back to 4 damage", "back to back procs") so a
 // lone "back" only counts when it isn't part of that phrase.
-const STREAM_WORD_RE = /\b(?:stream(?:ing|s|ed)?|live|broadcast(?:ing)?|online|(?:get(?:ting|s)?|com(?:ing|es)?|hop(?:ping|s)?|be)\s+on|(?<!to\s)back(?!\s+to\b))\b/i
+const STREAM_WORD_RE = /\b(?:str(?:ea|i)m(?:ing|s|ed)?|live|broadcast(?:ing)?|online|(?:get(?:ting|s)?|com(?:ing|es)?|hop(?:ping|s)?|be)\s+on|(?<!to\s)back(?!\s+to\b))\b/i
 const WHEN_WORD_RE = /\b(?:when|next|what\s*time|how\s*long|schedule|soon|again|tonight|today|tomorrow|eta|back|going\s+live|predict\w*)\b/i
 // "how long until kripp starts" names no stream word at all — a real ask that fell straight
 // through to an AI brush-off ("no start time to give"). `start` is only a stream word when
@@ -349,7 +349,7 @@ const START_VERBAL_RE = /\bstart(?:s|ing|ed)?\s+(?:to|\w+ing)\b/i
 // words — "is it still 50% chance" (roulette) got a live-status reply.
 const STATUS_ASK_RE = /\b(?:is|are|'s)\b(?:\s+\S+){0,4}\s+(?:live|streaming|broadcasting|online)\b|\b(?:is|are)\s+(?:he|she|they|it)\s+on\b|\b(?:is|are)\s+(?:he|she|they)\s+back(?!\s+to\b)|\bchannel\s+dark\b/i
 export function isScheduleQuery(q: string): boolean {
-  if (/\b(?:next\s+stream|stream\s+schedule|stream\s+predict\w*)\b/i.test(q)) return true
+  if (/\b(?:next\s+str(?:ea|i)m|str(?:ea|i)m\s+schedule|str(?:ea|i)m\s+predict\w*)\b/i.test(q)) return true
   // the when-word must be a DIFFERENT token than the stream word: "back" is in both lists,
   // so "how far back are you logging" / "trivia back?" used to self-match into a prediction.
   const sw = STREAM_WORD_RE.exec(q)

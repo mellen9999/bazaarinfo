@@ -86,7 +86,7 @@ export function isStub(text: string): boolean {
 // "…go outside for once Sadeg Latest Flash News Loading...", "yourself Latest", "…bestseller.
 // Latest from Anthropic". a capital "Latest" glued on mid-sentence, loader text, read-time
 // badges and log-style timestamps never belong in a chat reply.
-const PAGE_CHROME = /(?<![.!?:]) Latest\b(?= [A-Z]|\s*$)|(?<=[.!?] )Latest from [A-Z]|\bLoading\.\.\.|\bReading Time: \d+ min|\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\b/
+const PAGE_CHROME = /(?<![.!?:]) Latest\b(?= [A-Z]|\s*$)|(?<=[.!?] )Latest from [A-Z]|\bLoading(?: \w+)?\.\.\.|\bExpand \((?:less|more)\)|\bReading Time: \d+ min|\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\b/
 // a whole markdown document dumped after the reply ("…Crowge **4bytes\nDungeon Hunter … ## Table
 // of Contents\n1. [Introduction](#introduction)", live 2026-12-22). a chat line has no headings
 // and no in-page anchors; the document starts at the line break before them.
@@ -133,8 +133,17 @@ export function isWordSalad(text: string, isEmote: (w: string) => boolean = () =
 // mascarpone …" (live 2026-12-22, after a web search). everything through the note is the
 // draft; the answer after it stands alone. null when there's no note or nothing after it.
 const DRAFT_NOTE = /^[\s\S]{0,500}?\bno need to (?:dig|search|look|check|keep (?:digging|searching|looking))(?: any)?(?: further| more| deeper| again)?\b[^.!?]*[.!?]\s+(?=\S)/i
+// more of the same, each one shipped in dec 2026 in front of a real answer
+const PRELUDES = [
+  /^\s*(?:i(?:'ve| have)?\s+)?got\s+(?:what|all|everything)\s+i\s+need(?:ed)?\b[^.!?—–]*?(?:[.!?—–]+|\s-)\s+/i, // "Got what I need from the first search. …"
+  /^\s*this is an? (?:\w+ )?(?:death|tragedy|joke|question|fact|topic|claim)\b[^.!?]*\b(?:treat|handle|keep|answer|play|punchline)\b[^.!?]*[.!?]\s+/i, // "This is a real death - treat it straight, no punchline about it. …"
+  /^\s*i know this\b[^.!?]*\bwithout (?:needing|having) to\b[^.!?]*[.!?]\s+/i, // "I know this one cold without needing to verify further …"
+  /^\s*based on what i(?:'ve got| have| know| found)\s*[:,]\s*/i,
+  /^[\s\S]{0,300}?\btime to (?:concede|own it|pivot)\b[^.!?]*[.!?]\s+/i, // "… Time to concede gracefully. …"
+  /^[\s\S]{0,300}?\b(?:light|gentle|quick|small)\s+nudge\s+(?:toward|to)s?\b[^.!?:]*:\s+/i, // "… light nudge toward actual content: …"
+]
 export function cutDraftPrelude(text: string): string | null {
-  const m = DRAFT_NOTE.exec(text)
+  const m = DRAFT_NOTE.exec(text) ?? PRELUDES.map((re) => re.exec(text)).find(Boolean)
   if (!m) return null
   const rest = text.slice(m[0].length).trim()
   return rest.split(/\s+/).length >= 4 ? rest : null

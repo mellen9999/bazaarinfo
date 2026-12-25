@@ -1,5 +1,6 @@
 // bare-!b builder: turns an unadorned '!b' into a real ai query — answer an
 // unanswered chat question if there is one, else a varied nudge anchored on recent chat.
+import { BARE_B_TAIL, wrapBareQuestion } from './bare-question'
 import { getRecent } from './chatbuf'
 import { isGameActive } from './trivia'
 
@@ -19,7 +20,6 @@ export const BARE_B_NUDGES = [
   'if you know the asker (their memory/facts/fav item), greet them with a warm callback to their vibe — one sentence; if you dont, just react to the room',
 ] as const
 
-const BARE_B_TAIL = '. dont react to "!b" itself.'
 const BARE_B_QUERY_BUDGET = 195 // AI_MAX_QUERY_LEN is 200 in ai.ts; stay under
 const BARE_B_MSG_MAX = 60       // per-message cap inside the snippet/question
 const QUESTION_RE = /\?\s*$|^(who|what|when|where|why|how|does|do|is|are|am|can|could|should|would|will|did|has|have)\b/i
@@ -94,8 +94,7 @@ export function buildBareBQuery(channel?: string): string {
       const style = guised
         ? 'give a guised hint that points toward the answer without spoiling it'
         : 'answer bluntly and accurately'
-      const ask = `${style} — unanswered chat question from ${q.user}: "${text}". use bazaar game data if relevant. dont react to "!b" itself.`
-      return clip(ask, BARE_B_QUERY_BUDGET)
+      return wrapBareQuestion(style, q.user, text)
     }
   }
   const nudge = BARE_B_NUDGES[Math.floor(Math.random() * BARE_B_NUDGES.length)]

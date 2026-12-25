@@ -1,3 +1,4 @@
+import { OTHER_GAME_RE } from './ai-query'
 import { log } from './log'
 import { lookupPlace, type GeoLoc, type IsPerson } from './geo'
 
@@ -29,7 +30,11 @@ const WEAK_RE = /\b(temps?|rain(?:ing|y)?|snow(?:ing)?|sunny|cloudy|overcast|cel
 
 // true when the query is about real-world weather. gates both the on-demand fetch (ai.ts)
 // and the context injection (ai-build.ts).
+// weather inside a game ("does pokemon crystal have weather effects by default"): live 2026-12-25
+// "effects by default" was read as a town, and the reply said it couldn't find that place
+const GAME_WEATHER_RE = /\bweather\s+(?:effects?|systems?|mechanics?|mods?|teams?|types?|moves?|cards?|decks?|cycles?|conditions?\s+in\s+(?:game|battle))\b/i
 export function isWeatherQuery(query: string): boolean {
+  if (GAME_WEATHER_RE.test(query) || (OTHER_GAME_RE.test(query) && !/\bweather\s+(?:in|for|at)\b/i.test(query))) return false
   return STRONG_RE.test(query) || (WEAK_RE.test(query) && extractLocation(query) !== null)
 }
 
@@ -273,6 +278,7 @@ function dayStr(label: string, d: WxDay): string {
 // fallback lines (no city / unknown place / fetch down) keep the bot honest and engaged
 // instead of deflecting or inventing a forecast.
 export function getWeatherLine(query: string, now = Date.now(), isPerson?: IsPerson): string {
+  if (!isWeatherQuery(query)) return ''
   const strong = STRONG_RE.test(query)
   const place = extractLocation(query, isPerson)
   if (!strong && !(place && WEAK_RE.test(query))) return ''

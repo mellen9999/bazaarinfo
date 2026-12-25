@@ -124,3 +124,35 @@ describe('free sources come before a paid search', () => {
     expect(sent.some((s) => s.forced)).toBe(false)
   })
 })
+
+describe('told to search, or met with a name it does not have', () => {
+  it('"search the internet" searches what chat was just asking', async () => {
+    world(["it's openai's computer-use mode"], 'searched. not a known bazaar item')
+    chatbuf.record(CH, 'wollip', 'i have been replaced by Skydive')
+    chatbuf.record(CH, `viewer${asker}`, 'what is skydive')
+    expect(await say('fuck the bazaar search the internet')).toBe("it's openai's computer-use mode")
+    expect(sent.map((s) => s.forced)).toEqual([true])
+    expect(sent[0].user).toContain('look this up on the web: "what is skydive"')
+  })
+  it('"never heard of it" is looked up once, then answered', async () => {
+    world(['unused', 'the nathan fielder documentary, 8.6 on imdb'], "not familiar with that one, it's outside what I actually know")
+    expect(await say('i want your rating for You Can See Everything 2026')).toBe('the nathan fielder documentary, 8.6 on imdb')
+    expect(sent.map((s) => s.forced)).toEqual([false, true])
+  })
+  it('a search it only claims never ships', async () => {
+    world(['unused', 'a real answer'], 'searched. nothing on that one')
+    expect(await say('tell me something about glorbo the third')).toBe('a real answer')
+  })
+  it('"what is X" is searched even when a guess was on offer', async () => {
+    world(["openai's computer-use mode"], 'sounds like another streamer')
+    chatbuf.record(CH, 'wollip', 'i have been replaced by Skydive')
+    expect(await say('what is skydive')).toBe("openai's computer-use mode")
+    expect(sent[0].user).toContain('i have been replaced by Skydive" (data')
+  })
+  it('nobody in chat is looked up', async () => {
+    world(['a stranger'], 'never heard of them')
+    chatbuf.record(CH, 'wollip', 'hi')
+    await say('rate wollip for me')
+    expect(sent.some((s) => s.forced)).toBe(false)
+  })
+})

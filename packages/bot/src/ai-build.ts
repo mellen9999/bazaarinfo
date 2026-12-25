@@ -16,7 +16,7 @@ import { getWeatherLine } from './weather'
 import { clockHomes, clockThread, getClockLine, parseClockTimes, type ClockCtx, type Instant } from './clock'
 import { getShirtLine } from './shirt'
 import { getDiceLine } from './dice'
-import { getChanceLine } from './chance'
+import { getChanceLine, isCoinAsk } from './chance'
 import { quoteGameLine } from './chat-quote'
 import { factsGameLine } from './person-facts'
 import { BOT_LOGINS } from './hslogs'
@@ -58,7 +58,7 @@ import { SELF_STATE_RE, botStateReport } from './bot-state'
 import { DEFINITIONAL_INTENT } from './glossary'
 import { recordGap } from './gap-watch'
 import { monotonyStreak } from './ai-verify'
-import { selfContext } from './self'
+import { isRngAsk, selfContext } from './self'
 import { buildGameContext } from './ai-build-game'
 import { buildUserContext, buildAboutUserLine } from './ai-build-user'
 import { buildRoastAmmoLine } from './roast-ammo'
@@ -321,6 +321,12 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     // only the kripp and poe2 lines survive ("rage" must not pull in the Karnok entry)
     entities.knowledge = entities.knowledge.filter((k) => /^(?:Kripp|PoE2)\b/.test(k))
   }
+  // "do you have an rng generator" / "coin flip heads= this is rigged": the words are about the draw,
+  // not the monster or skill that shares one
+  const askRecent = getRecent(ctx.channel, 6).map((m) => m.text)
+  if (isRngAsk(query, askRecent) || isCoinAsk(ctx.displayQuery ?? query)) {
+    Object.assign(entities, { cards: [], monsters: [], events: [], hero: undefined, tag: undefined, glossary: [], knowledge: [], isGame: false })
+  }
   const poe2Line = poe2Owns && poe2.text ? `\n${poe2.text}` : ''
   const poe2PricesLine = poe2Owns && poe2.prices ? `\n${poe2.prices}` : ''
   const poe2PatchLine = poe2Owns && poe2.patch ? `\n${poe2.patch}` : ''
@@ -349,7 +355,7 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   // which deliberately does NOT set hasGameData: the board carries no numbers, so the
   // fabricated-stats guard must stay armed while the model banters over it.
   // questions about the bot itself. costs nothing on every other message: empty unless asked.
-  const selfLine = selfContext(query, getRecent(ctx.channel, 6).map((m) => m.text))
+  const selfLine = selfContext(query, askRecent)
 
   const boardShaped = isBoardQuery(query)
   const boardLine = boardShaped ? getBoardLine(ctx.channel) : ''
@@ -480,7 +486,8 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   // live patch/event awareness — authoritative from bazaardb patchnotes (fail-soft: getPatchInfo
   // returns null on any fetch/parse failure or stale cache, so we inject nothing and never
   // hallucinate a patch). only on a meta "what's new / is there an event" query.
-  const isMetaQuery = META_QUERY_RE.test(query)
+  // "whats new in yourself" is about the bot: the game's patch line beside it became the answer
+  const isMetaQuery = META_QUERY_RE.test(query) && (!selfLine || /\b(?:patch|bazaar|game|event)\b/i.test(query))
   const patch = isMetaQuery ? resolvePatch(getPatchInfo()).info : null
   const size = patch?.sizeBadge ? `, size ${patch.sizeBadge}` : ''
   // bazaardb's patchnotes only names an event once it lists one; the devs' own steam

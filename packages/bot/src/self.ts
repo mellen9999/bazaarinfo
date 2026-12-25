@@ -25,15 +25,26 @@ export const RESERVED_SUBS = new Set([
 
 // questions aimed at the bot itself. deliberately requires a self-referent, so the bare
 // "what's new" stays with the GAME patch line (META_QUERY_RE) where chat means it.
-export const SELF_QUERY_RE = /\b(?:what\s+(?:can|do)\s+(?:you|u)\s+do|what\s+(?:are|r)\s+(?:you|u)|how\s+(?:do|does)\s+(?:you|u|this\s+bot|it)\s+work|how\s+(?:were|was)\s+(?:you|u|this)\s+(?:made|built|created)|who\s+(?:made|built|wrote|created)\s+(?:you|u|this)|(?:your|ur)\s+(?:features?|commands?|updates?|changelog|abilities|capabilit\w+)|what\s+commands?\b|what(?:'?s| is| are)\s+new\s+(?:with|about|for)\s+(?:you|u|the\s+bot)|(?:you|u)\s+(?:get|got|had)\s+(?:an?\s+)?updates?|what\s+changed\s+(?:with|about)\s+(?:you|u)|can\s+(?:you|u)\s+(?:do|play|run)\s+\w+|are\s+(?:you|u)\s+(?:an?\s+)?(?:ai|bot|robot|human|real)|(?:are|r)\s+(?:you|u)\s+(?:fixed|working|broken)|(?:you|u)\s+(?:fixed|working)\s+(?:now|yet)|did\s+(?:you|u|they|mellen)\s+(?:get\s+)?fix|(?:you|u)\s+(?:get|got|been)\s+fixed|still\s+hallucinat\w*)\b/i
+export const SELF_QUERY_RE = /\b(?:what\s+(?:can|do)\s+(?:you|u)\s+do|what\s+(?:are|r)\s+(?:you|u)|how\s+(?:do|does)\s+(?:you|u|this\s+bot|it)\s+work|how\s+(?:were|was)\s+(?:you|u|this)\s+(?:made|built|created)|who\s+(?:made|built|wrote|created)\s+(?:you|u|this)|(?:your|ur)\s+(?:features?|commands?|updates?|changelog|abilities|capabilit\w+)|what\s+commands?\b|what(?:'?s| is| are)\s+new\s+(?:with|about|for|in|on)\s+(?:you(?:rself)?|u|urself|the\s+bot)|(?:you|u)\s+(?:get|got|had)\s+(?:an?\s+)?updates?|what\s+changed\s+(?:with|about)\s+(?:you|u)|can\s+(?:you|u)\s+(?:do|play|run)\s+\w+|are\s+(?:you|u)\s+(?:an?\s+)?(?:ai|bot|robot|human|real)|(?:are|r)\s+(?:you|u)\s+(?:fixed|working|broken)|(?:you|u)\s+(?:fixed|working)\s+(?:now|yet)|did\s+(?:you|u|they|mellen)\s+(?:get\s+)?fix|(?:you|u)\s+(?:get|got|been)\s+fixed|still\s+hallucinat\w*)\b/i
 
 // "is it?" right after "should be fixed": the self-referent lives in chat, not the ask. only a
 // bare follow-up qualifies, so a real question never gets the bot's changelog stapled on.
-const BARE_FOLLOWUP = /^(?:is\s+it|did\s+it(?:\s+work)?|really|for\s+real|fr|you\s+sure|it\s+is|are\s+you|is\s+that\s+true)\s*\?*$/i
+const BARE_FOLLOWUP = /^(?:do\s+(?:you|u)|does\s+(?:it|he|the\s+bot)|is\s+it|did\s+it(?:\s+work)?|really|for\s+real|fr|you\s+sure|it\s+is|are\s+you|is\s+that\s+true)\s*\?*$/i
 const FIX_TALK = /\b(?:fix(?:ed|ing)?|hallucinat\w*|broken|bugged|patched)\b/i
 
+// "do you have an RNG generator", "are your coin flips rigged". live 2026-12-25 that was matched to
+// a monster called Cortek Music Generator, and the bot said the monster rolls its dice
+const RNG_TALK = /\b(?:rng|random(?:ness)?|(?:coin\s*)?flips?|coins?|dice|rolls?)\b/i
+const RNG_ASK = /\b(?:(?:do|does|are|is)\s+(?:you|u|your|ur|he|it|the\s+bot'?s?|this\s+bot'?s?|bot'?s?)|(?:your|ur|the\s+bot'?s)|how\s+do\s+(?:you|u))\b[^.!?]{0,30}?\b(?:rng|random\s+number\s+generator|(?:(?:coin\s*)?flips?|dice|rolls?)\b[^.!?]{0,20}\b(?:rigged|random|real|fair|fake))\b/i
+
+/** asks how the bot's own dice and coins work. "do you?" counts when chat was just on it */
+export function isRngAsk(query: string, recentChat: string[] = []): boolean {
+  return RNG_ASK.test(query) || (/^(?:do\s+(?:you|u)|does\s+(?:it|he|the\s+bot))\s*\?*$/i.test(query.trim())
+    && recentChat.some((m) => m.includes('?') && RNG_TALK.test(m)))
+}
+
 export function isSelfQuery(query: string, recentChat: string[] = []): boolean {
-  if (SELF_QUERY_RE.test(query)) return true
+  if (SELF_QUERY_RE.test(query) || isRngAsk(query, recentChat)) return true
   return BARE_FOLLOWUP.test(query.trim()) && recentChat.some((m) => FIX_TALK.test(m))
 }
 
@@ -81,6 +92,7 @@ function recentChanges(): string[] {
  */
 export function selfContext(query: string, recentChat: string[] = []): string {
   if (!isSelfQuery(query, recentChat)) return ''
+  if (isRngAsk(query, recentChat)) return `\nAbout your dice (authoritative, answer from this only): yes, you have real rng. Coin flips, dice, random picks and the 8-ball are drawn by your own code with the operating system's secure random generator before you write a word. You only read the result out, so you can't pick it, lean it or rig it. No game item or monster is involved.\n`
   const can = Object.keys(GROUPS).map((g) => `- ${g}`).join('\n')
   const changes = recentChanges()
   const changeBlock = changes.length

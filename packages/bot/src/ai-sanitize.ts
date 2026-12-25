@@ -319,6 +319,8 @@ export function sanitize(text: string, asker?: string, privileged?: boolean, kno
   // ("bazaardb.gg" puts a dot inside the clause, so this can't be bounded on [^.!?])
   s = s.replace(/^.{0,120}?\b(?:is|are)n[o']?t\s+(?:in|part of)\s+(?:my|the)\s+\S*\s?(?:database|data|dataset|item list)\b.{0,140}?[,—–-]\s*(?:but|though|however|still)[,]?\s+/i, '')
   s = s.replace(BANNED_FILLER, '')
+  // the ask read back mid-answer: "Gaea's Cradle … - you asked how much it's worth: $1696"
+  s = s.replace(/\s*[,—–-]\s*you asked (?:what|how|for|about)\b[^:.!?]{0,40}:\s*/i, ': ')
   // strip verbal tics haiku loves
   s = s.replace(VERBAL_TICS, '').replace(/\s{2,}/g, ' ')
   for (const [re, alts] of BANNED_PHRASES) {
@@ -590,6 +592,8 @@ export function healPunctuation(text: string): string {
   return text
     .replace(/\s+([,.;:!?])(?=[\s,.;:!?]|$)/g, '$1') // space left before punctuation
     .replace(/([,;:])\s*([—–])\s*/g, ' $2 ')   // comma stranded against a dash
+    .replace(/[,;]\s+-\s+/g, ' - ')           // same, once the dash is a plain hyphen
+    .replace(/,\s*([?!]|\.(?!\.))/g, '$1')     // "useful enough for you,?" after a name came out
     .replace(/([,;:])\1+/g, '$1')              // doubled separators
     .replace(/\s{2,}/g, ' ')
     // trailing separator with nothing after it. dashes included: they are left behind
