@@ -87,7 +87,7 @@ describe('search gate — which asks are offered the tool', () => {
 
   it('is uncapped by default, and one direct search: a script between the model and the results lost them live', () => {
     expect(gate.WEB_SEARCH_DAILY_CAP).toBe(Infinity)
-    expect(gate.WEB_SEARCH_TOOL).toEqual([{ type: 'web_search_20260209', name: 'web_search', max_uses: 1, allowed_callers: ['direct'] }])
+    expect(gate.WEB_SEARCH_TOOL).toEqual([{ type: 'web_search_20260209', name: 'web_search', max_uses: 1, allowed_callers: ['direct'], blocked_domains: gate.BLOCKED_DOMAINS }])
   })
 })
 

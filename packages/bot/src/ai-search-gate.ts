@@ -33,7 +33,10 @@ export const SEARCH_MAX_TOKENS = 220
 // the results. live 2026-12-24 that script crashed, its second try hit max_uses, and the model
 // answered from memory with the right answer unread (4 of 6 replays). direct puts the results
 // in front of it.
-export const WEB_SEARCH_TOOL = [{ type: 'web_search_20260209', name: 'web_search', max_uses: 1, allowed_callers: ['direct'] }]
+// sites caught feeding chat made-up facts. osmosismagazine: a spam page that gives pokemon crystal
+// overworld rain, fog and snow it never had, repeated word for word (live 2026-12-25)
+export const BLOCKED_DOMAINS = ['osmosismagazine.com']
+export const WEB_SEARCH_TOOL = [{ type: 'web_search_20260209', name: 'web_search', max_uses: 1, allowed_callers: ['direct'], blocked_domains: BLOCKED_DOMAINS }]
 
 // the stale-web twin of stale memory: live 2026-12-10 a poe2 search surfaced "1.0 delayed, no
 // date yet" pages a month after the date was announced. an ask a game owns searches that
@@ -51,7 +54,9 @@ export function searchTools(game: string | null | undefined): Record<string, unk
   const domains = game ? SEARCH_DOMAINS[game] : undefined
   // two searches, not one: a scoped poe2 ask often needs the notes AND a guide, and capped at
   // one the model narrated the cap to chat ("only had the one search in me") in 2 of 3 evals
-  return domains ? [{ ...WEB_SEARCH_TOOL[0], max_uses: 2, allowed_domains: [...domains] }] : WEB_SEARCH_TOOL
+  if (!domains) return WEB_SEARCH_TOOL
+  const { blocked_domains: _, ...tool } = WEB_SEARCH_TOOL[0] // the api takes an allow list or a block list, never both
+  return [{ ...tool, max_uses: 2, allowed_domains: [...domains] }]
 }
 
 // positive rule only. the old hint listed what NOT to search ("never for opinions, banter,

@@ -6,7 +6,7 @@ import { isCoinAsk } from './chance'
 import { referentLines } from './ai-referent'
 import { isScheduleQuery } from './schedule'
 import { isRngAsk, selfContext } from './self'
-import { forcedOffer } from './ai-search-gate'
+import { forcedOffer, searchTools } from './ai-search-gate'
 import { getWeatherLine, isWeatherQuery } from './weather'
 
 describe('weather in a game is not a forecast', () => {
@@ -73,4 +73,10 @@ describe('an offered search it may not skip', () => {
   it('talk about us stays talk', () => {
     for (const q of ['whos a good boy?', 'whats my name', 'whats up', 'who are they', 'minecraft or deadlock?', 'time for some minecraft?', 'what would you play in poe2']) expect(forcedOffer(q)).toBe(false)
   })
+})
+
+it('a search blocks known bad sites, or keeps to a game\'s own, never both', () => {
+  expect(searchTools(null)[0]).toHaveProperty('blocked_domains')
+  expect(searchTools('poe2')[0]).toHaveProperty('allowed_domains')
+  expect(searchTools('poe2')[0]).not.toHaveProperty('blocked_domains')
 })
