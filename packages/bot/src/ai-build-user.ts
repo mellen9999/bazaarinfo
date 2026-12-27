@@ -38,7 +38,7 @@ const SELF_REF_RE = /\b(my|me|i|i'm|im|mine|myself)\b/i
 // ≥6-char lowercase substring of it — the fact's first long-enough word, or (for a short
 // fact with none) the whole fact. too-short facts can't be checked and are never flagged.
 function isFactEchoed(fact: string, channel: string): boolean {
-  const lower = fact.trim().toLowerCase()
+  const lower = fact.split(' (said ')[0].trim().toLowerCase()
   const probe = lower.split(/\s+/).find((w) => w.length >= 6) ?? (lower.length >= 6 ? lower : '')
   if (!probe) return false
   return getChannelRecentResponses(channel).some((r) => r.toLowerCase().includes(probe))
@@ -203,7 +203,7 @@ export function buildUserContext(user: string, channel: string, skipAsks = false
   // already heard back recently so the bot doesn't restate the same fact every message.
   let factsLine = ''
   try {
-    const facts = db.getUserFacts(user, 5)
+    const facts = db.getUserFacts(user, SELF_REF_RE.test(query) ? 5 : 3)
     if (facts.length > 0) {
       const kept = SELF_REF_RE.test(query) ? facts : facts.filter((f) => !isFactEchoed(f, channel))
       if (kept.length > 0) factsLine = `Facts: ${kept.join(', ')}`

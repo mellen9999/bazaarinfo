@@ -73,6 +73,14 @@ export function dropRecentResponse(channel: string, response: string): void {
   if (i !== -1) list.splice(i, 1)
 }
 
+/** the chatter says this reply was wrong: it stops being replayed to the model as what happened */
+export function dropHotExchange(user: string, exchange: HotExchange, channel?: string): void {
+  const list = hotExchanges.get(hotKey(user, channel))
+  const i = list?.indexOf(exchange) ?? -1
+  if (list && i !== -1) list.splice(i, 1)
+  if (channel) dropRecentResponse(channel, exchange.response)
+}
+
 export function getHotExchanges(user: string, channel?: string): HotExchange[] {
   const list = hotExchanges.get(hotKey(user, channel))
   if (!list) return []

@@ -65,6 +65,7 @@ import { buildRoastAmmoLine } from './roast-ammo'
 import { etParts } from './et'
 import { buildTimeline, buildRecallContext, buildChatRecall } from './ai-build-recall'
 import type { RemoteHistory } from './hslogs-context'
+import { disputeLine } from './dispute'
 import { referentLines, referentSection } from './ai-referent'
 import { buildChattersContext, buildChatStr, buildOwnLines, fitToBudget } from './ai-build-chat'
 
@@ -185,6 +186,9 @@ interface Sec { name: string; text: string; base: number; boost?: number; trunc?
 // exchange is with the bot (see buildUserMessage) — they are ordinary chat otherwise.
 export const PUSHBACK_RE = /\b(?:(?:you'?re|youre|ur|u r|that'?s|thats|this is|it'?s|its)\s+(?:wrong|incorrect|not\s+(?:right|true|correct|a\s+thing|real)|made\s+up|bs)|(?:nobody|no\s*one)\s+(?:said|mentioned|asked|brought\s+up)|stop\s+making\s+(?:mistakes|(?:stuff|things|shit)\s+up)|(?:you|u)\s+(?:made|make)\s+(?:that|this|it)\s+up|making\s+(?:stuff|things|shit)\s+up|(?:you\s+)?(?:dont|don'?t)\s+make\s+sense|makes\s+no\s+sense|hallucinat|wrong\s+game)\b/i
 export const PUSHBACK_SOFT_RE = /\b(?:(?:doesn'?t|does\s+not|don'?t|dont)\s+(?:exist|have\s+(?:a\s+|an\s+)?\w+|do\s+that|work\s+like\s+that)|i\s+(?:dont|don'?t)\s+think\s+(?:there'?s|theres|that'?s|thats|it|he|she|they)|are\s+(?:you|u)\s+sure|(?:you|u)\s+sure\?|source\?|not\s+(?:in|a)\s+(?:the\s+)?bazaar\b)/i
+
+// what the bot itself said, not a chatter
+const BOT_SAID_RE = /\b(?:(?:you|u) (?:said|told|say|tell|call(?:ed)?|mention(?:ed)?|promised?|recommend(?:ed)?|suggest(?:ed)?|answered|wrote|made)|your (?:last|earlier|old|previous) (?:answer|reply|take|pick|bit|joke)s?)\b/i
 
 export const TRIVIA_REF_RE = /\b(fact[\s-]?check\s+(?:that|the|this)?\s*(?:trivia\s+)?(?:answer|question|round)|(?:that|the|your|last|previous|prior)\s+trivia\s+(?:answer|question)|trivia\s+(?:answer|question|round)|(?:last|previous)\s+(?:trivia\s+)?round|(?:trivia\s+)?answer\s+(?:was|is)\s+(?:right|wrong|correct|true|legit))\b/i
 
@@ -475,7 +479,8 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   const lastIsBot = recentEntries.length > 0 && recentEntries[recentEntries.length - 1].user.toLowerCase() === botName
   const talkingToBot = lastIsBot || !!ctx.mention || ctx.replyParent?.login?.toLowerCase() === botName
   const pushback = ownLines.length > 0 && !triviaRefLine && (PUSHBACK_RE.test(query) || (talkingToBot && PUSHBACK_SOFT_RE.test(query)))
-  const pushbackLine = pushback
+  const disputed = ctx.dispute ? disputeLine(ctx.dispute, ctx.displayQuery ?? query, ctx.channel, history) : ''
+  const pushbackLine = disputed ? disputed : pushback
     ? '\nPUSHBACK: [USER] disputes your previous line ("you:" in Recent chat). Claim came from a context section (Game data/Live board/Recent chat/etc)? hold it, restate once. From memory, or you cant tell? concede in one clause, then ONLY what you are certain of. Never invent a replacement fact, a reason, or an excuse to agree.'
     : ''
 
@@ -714,11 +719,12 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   const isContinuationLike = /\b(continue|extend|expand|keep going|more of that|expand on|next part|part \d)\b/i.test(query) && hot.length > 0
 
   // contextual recall
-  const recallLine = isShortFollowup ? '' : buildRecallContext(query, ctx.channel)
-
   // chat history recall
   // a quote ask is answered by the drawn line, not by a keyword dig through recent chat
-  const chatRecallLine = quote === undefined ? buildChatRecall(query, ctx.channel, ctx.user, history) : ''
+  const chatRecallLine = quote === undefined && !disputed ? buildChatRecall(query, ctx.channel, ctx.user, history) : ''
+  // the bot's own old answers. beside real chat lines they get read as proof of what someone
+  // said, so they sit out then, unless the ask is about what the bot said
+  const recallLine = isShortFollowup || disputed || (chatRecallLine && !BOT_SAID_RE.test(query)) ? '' : buildRecallContext(query, ctx.channel)
 
   // a game that needs true things about a real chatter gets the real record, or a plain "none"
   const personFactsLine = factsGameLine(query, ctx.channel, hot, history)

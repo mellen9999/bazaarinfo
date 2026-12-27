@@ -30,6 +30,7 @@ export interface HistoryNeed {
   topChatters?: 7 | 30 | 90 | 'all' // the channel's busiest chatters over that window
   userCount?: { from?: string; to: string } // `user`'s message total in a window older than local (whole UTC days)
   day?: string // one UTC day of chat (YYYY-MM-DD), `user`'s lines only when `user` is set
+  span?: { from: string; to: string } // like `day`, any stretch of time (full ISO Z)
   userSpread?: number // ~this many of `user`'s lines, from random points across their whole history
 }
 
@@ -46,9 +47,10 @@ export interface RemoteHistory {
   windowPastas?: hs.RemotePasta[]
   topChatters?: hs.Chatter[]
   userCount?: number
-  day?: hs.LogRow[]
+  day?: hs.LogRow[] // `day` or `span`
   firstDay?: string // the oldest day heatsync holds for this channel (YYYY-MM-DD)
   userSpread?: hs.LogRow[] // oldest first
+  unread?: boolean // something asked for couldn't be read: a gap in here is "don't know", never "nothing there"
 }
 
 export interface HistRow { username: string; message: string; created_at: string }
@@ -153,6 +155,17 @@ export async function remotePasta(channel: string, query: string, signal?: Abort
 }
 
 /**
+ * how long an ask is worth waiting for. a chat-wide count is a background job (a cold term takes
+ * ~5s), one person's count takes 1-2.5s and a search up to ~2s: a late right answer beats
+ * "couldn't read it", and only asks about the past pay for it
+ */
+export function historyBudget(n: HistoryNeed): number {
+  if (n.footprint) return 6_000
+  if (n.words) return 4_000
+  return n.topChatters || n.userSpread || n.userSearch || n.content || n.span || n.day ? 3_000 : BUDGET_MS
+}
+
+/**
  * run only the needed remote calls in parallel under one total budget. partial results are
  * kept; calls still running at the deadline are aborted and dropped.
  */
@@ -179,8 +192,17 @@ export async function prefetchHistory(channel: string, need: HistoryNeed, budget
     if (e && !closed && !(e.data.length === 0 && e.coverage?.partial)) out.content = rankByTerms(e.data, need.content!)
   })
   if (user && need.userSearch) run(async () => {
-    const rows = await paged((cursor) => hs.getUserMessages(channel, user, { q: need.userSearch, to, order: 'new', limit: 50, cursor, signal, budget_ms: left() }), 20, signal)
-    if (rows && !closed) out.userSearch = rankByTerms(rows, need.userSearch!)
+    const find = (q: string) => paged((cursor) => hs.getUserMessages(channel, user, { q, to, order: 'new', limit: 50, cursor, signal, budget_ms: left() }), 20, signal)
+    // a search wants every word in one line, and an ask is never worded like the line it is after:
+    // its two longest words are looked up on their own as well
+    const terms = [...new Set(need.userSearch!.split(/\s+/))].sort((a, b) => b.length - a.length)
+    const pages = await Promise.all([need.userSearch!, ...(terms.length > 1 ? terms.slice(0, 2) : [])].map(find))
+    const seen = new Set<string>()
+    const rows = pages.flatMap((p) => p ?? []).filter((r) => {
+      const k = `${r.timestamp}|${r.message}`
+      return !seen.has(k) && !!seen.add(k)
+    })
+    if ((rows.length || pages.every(Boolean)) && !closed) out.userSearch = rankByTerms(rows, need.userSearch!)
   })
   if (user && need.userRecent) run(async () => {
     const n = need.userRecentLimit ?? 10
@@ -235,9 +257,8 @@ export async function prefetchHistory(channel: string, need: HistoryNeed, budget
     const p = await hs.getUserProfile(channel, user, signal, need.userCount)
     if (p && !closed) out.userCount = p.messages
   })
-  if (need.day) run(async () => {
-    const from = `${need.day}T00:00:00.000Z`
-    const to = `${need.day}T23:59:59.999Z`
+  if (need.day || need.span) run(async () => {
+    const { from, to } = need.span ?? { from: `${need.day}T00:00:00.000Z`, to: `${need.day}T23:59:59.999Z` }
     // the day's start and its end: a stream is a few hours, and the first page alone is its opening minutes
     const page = (order: 'old' | 'new') => user
       ? hs.getUserMessages(channel, user, { from, to, order, limit: 100, signal, budget_ms: left() })
@@ -274,5 +295,8 @@ export async function prefetchHistory(channel: string, need: HistoryNeed, budget
   clearTimeout(timer)
   closed = true
   ctl.abort()
-  return Object.keys(out).length > 0 ? { ...out } : null
+  if (Object.keys(out).length === 0) return null
+  if ((need.content && !out.content) || (user && ((need.userSearch && !out.userSearch) || (need.userRecent && !out.userRecent)
+    || (need.userOldest && !out.userOldest) || (need.words && out.wordCount === undefined))) || ((need.day || need.span) && !out.day)) out.unread = true
+  return { ...out }
 }

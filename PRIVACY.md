@@ -21,6 +21,7 @@ BazaarInfo is a Twitch chat bot and broadcaster overlay extension for *The Bazaa
 
 ### From the AI fallback (when enabled)
 - The text of your `!b ask <...>` query and the bot's response are stored to keep replies coherent across follow-up messages and to detect repeat abuse.
+- Short notes about you that come from your own asks ("mains vanessa"), each kept with the line you typed and its date. Tell the bot it got you wrong and the note is struck off: it stays on record only so the bot doesn't learn it again.
 
 ## What we do *not* collect
 

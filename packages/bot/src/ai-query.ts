@@ -2,6 +2,8 @@ import { cardFacts, monsterDrops, type BazaarCard, type Monster } from '@bazaari
 import * as store from './store'
 import * as db from './db'
 import type { RemoteHistory } from './hslogs-context'
+import { getRecent } from './chatbuf'
+import { BOT_LOGINS } from './hslogs'
 import { lookupKeywords, DEFINITIONAL_INTENT } from './glossary'
 
 export const KNOWLEDGE: [RegExp, string][] = [
@@ -357,6 +359,31 @@ export function buildFTSQueryLoose(query: string): string | null {
 
 export const RECALL_INTENT = /\b(did|what did|when did|has|have|was|were|earlier|before|ago|said|told|say|suggest|recommend|mention|talk about|remember|bring up|ask about|promise|claim|called? me|how many|how often|count|times|frequently|earliest|first|oldest|history|messages?|sent|talked|chatted)\b/i
 
+// more ways to ask about chat's past. apart from RECALL_INTENT, which also decides how a game ask is laid out
+const RECALL_MORE = /\b(?:last seen|seen|quot(?:e|es|ed|ing)|logs?|who (?:says?|asked|called|typed|wrote)|proof|receipts?|remind|saying|says|typed|wrote|asked|opinion (?:on|of)|miss(?:ed)?)\b/i
+export const isRecallAsk = (query: string): boolean => RECALL_INTENT.test(query) || RECALL_MORE.test(query)
+
+// "what did i miss" is about everyone else's lines, not the asker's
+export const MISSED_RE = /\b(?:did|have|has|had|'?ve) (?:i|we|\w+) miss(?:ed)?\b|\bcatch me up\b|\bi missed\b/i
+
+const NAMED_MIN_LINES = 20
+/**
+ * a chatter named in an ask that has no recall word in it ("thoughts on bob_99?"): their real lines
+ * ride along so nothing about them is made up. a name that could be a plain word has to be @'d.
+ */
+export function namedChatter(query: string, channel: string, asker?: string): string | null {
+  const me = asker?.toLowerCase()
+  const bot = (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()
+  for (const [, at, name] of query.matchAll(/(@?)\b([a-zA-Z0-9_]{4,25})\b/g)) {
+    const n = name.toLowerCase()
+    if (n === me || n === bot || n === channel.toLowerCase() || STOP_WORDS.has(n) || COMMON_WORDS.has(n) || BOT_LOGINS.has(n)) continue
+    const handle = !!at || /[\d_]/.test(name) || /[a-z][A-Z]/.test(name) || (n.length >= 7 && isPresent(channel, n))
+    if (handle && db.getUserMessagesDetailed(n, channel, NAMED_MIN_LINES).length >= NAMED_MIN_LINES) return n
+  }
+  return null
+}
+const isPresent = (channel: string, name: string) => getRecent(channel).some((e) => e.user.toLowerCase() === name)
+
 export const COMMON_WORDS = new Set([
   'beau', 'grace', 'hope', 'jade', 'max', 'ruby', 'angel', 'chase', 'drew',
   'finn', 'hunter', 'mason', 'nova', 'sage', 'storm', 'wolf', 'bear', 'blade',
@@ -389,7 +416,11 @@ export function findReferencedUser(query: string, channel: string, remote?: Remo
     const stats = db.getUserStats(clean)
     if (stats && (stats.total_commands > 0 || stats.ask_count > 0)) {
       candidates.push({ name: clean, msgs: stats.total_commands + stats.ask_count })
+      continue
     }
+    // chats here but never used the bot. a name that reads as a plain word needs a real history
+    const handle = /[\d_]/.test(clean) || /[a-z][A-Z]/.test(word)
+    if ((handle || clean.length >= 5) && db.getUserMessagesDetailed(clean, channel, NAMED_MIN_LINES).length >= (handle ? 1 : NAMED_MIN_LINES)) candidates.push({ name: clean, msgs: 0 })
   }
 
   if (candidates.length === 0) return null
@@ -397,10 +428,14 @@ export function findReferencedUser(query: string, channel: string, remote?: Remo
   return candidates[0].name
 }
 
+// words that ask about chat's past, not words that were said in it: searching for "said" finds
+// everyone who ever typed "said"
+export const ASK_WORDS = new Set(('chat chats chatter chatters people everyone everybody anyone anybody someone somebody log logs message messages msg stream streamed happen happened happening going today tonight yesterday night morning evening afternoon day days week weeks month months year years hour hours minute minutes ago back last past few couple before earlier recent recently summary summarize recap miss missed quote quotes literal literally exact exactly first time times topic discuss discussed typed wrote write remember remind opinion opinions seen show find check history monday tuesday wednesday thursday friday saturday sunday said say says saying asked asking told tell talked talking talk mention mentioned mentions about thing things stuff ever long often many much count anything something called thought thoughts think thinks').split(' '))
+
 export function buildChatRecallFTS(query: string, excludeUser: string): string | null {
   const words = query.toLowerCase().split(/\s+/)
     .map((w) => w.replace(/[^a-z0-9]/g, ''))
-    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w) && w !== excludeUser)
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w) && !ASK_WORDS.has(w) && w !== excludeUser.replace(/_/g, ''))
     .slice(0, 5)
   if (words.length === 0) return null
   return words.map((w) => `"${w}"`).join(' OR ')
@@ -481,7 +516,7 @@ const HOLIDAYS: [RegExp, number, number][] = [
   [/\bnew year'?s(?: day)?\b/, 1, 1], [/\bhalloween\b/, 10, 31], [/\bvalentine'?s(?: day)?\b/, 2, 14],
 ]
 // a day is only a chat-history ask next to a chat word: "may 10" alone could be anything
-const DAY_TOPIC = /\b(?:chat|chatters?|people|everyone|anyone|logs?|said|saying|say|talk(?:ing|ed)?|happen(?:ed|ing)?|stream(?:ed)?|messages?|spam(?:med|ming)?)\b/
+export const DAY_TOPIC = /\b(?:miss(?:ed)?|chat|chatters?|people|everyone|anyone|logs?|said|saying|say|talk(?:ing|ed)?|happen(?:ed|ing)?|stream(?:ed)?|messages?|spam(?:med|ming)?)\b/
 
 /**
  * one specific UTC day an ask is about ("what was chat saying on may 10", "what happened in

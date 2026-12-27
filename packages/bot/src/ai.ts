@@ -47,7 +47,7 @@ import { dropRestated } from './ai-repeat'
 import { isQuoteAsk, drawQuote, quoteLine, quoteMissing } from './chat-quote'
 import { factsGameSubject } from './person-facts'
 import { personNeed } from './person-dossier'
-import { clockCtx } from './ai-build'
+import { clockCtx, PUSHBACK_RE } from './ai-build'
 import { isHsRatingQuery, refreshHsIfNeeded } from './hs'
 import { isHsCardQuery, isHearthstoneCategory, refreshHsCardsIfNeeded } from './hs-cards'
 import { isGrQuery, isGuildrunCategory, refreshGuildrunIfNeeded } from './guildrun'
@@ -60,7 +60,10 @@ import { isStreamerAsk, FOLLOW_ASK_RE, channelNamedIn, maybeFetchChannelSnapshot
 import { findReferencedUser } from './ai-query'
 import * as store from './store'
 import { planRecallPrefetch } from './ai-build-recall'
-import { prefetchHistory } from './hslogs-context'
+import { historyBudget, prefetchHistory, type RemoteHistory } from './hslogs-context'
+import { hslogsEnabled } from './hslogs'
+import { settleDispute, disputeNeed, type Dispute } from './dispute'
+import { verifyHistory } from './history-verify'
 import { refreshBoardIfNeeded } from './board'
 import { refreshHsBoardIfNeeded } from './hs-board'
 import { isScheduleQuery } from './schedule'
@@ -189,6 +192,8 @@ export interface AiContext {
   // model the user once said "answer bluntly and accurately — unanswered chat question
   // from X", and it reads as an instruction they gave.
   displayQuery?: string
+  // they say (or want proof that) the bot's last reply got a person wrong — set by doAiCall, see dispute.ts
+  dispute?: Dispute | null
 }
 
 export interface AiResult { text: string; mentions: string[] }
@@ -411,13 +416,16 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   const quoteAsk = isQuoteAsk(ctx.displayQuery ?? query, ctx.channel)
   // a facts game about a chatter wants their whole history, the same sample person trivia reads
   const factsWho = quoteAsk ? null : factsGameSubject(query, ctx.channel, getHotExchanges(ctx.user, ctx.channel))
-  const recallNeed = quoteAsk ? null : factsWho ? personNeed(factsWho, ctx.channel) : planRecallPrefetch(query, ctx.channel, ctx.user)
-  const [history, drawn] = await Promise.all([
-    // a chat-wide count is a background job (a cold term takes ~5s) and a cold ranking is computed
-    // live: room to wait for them — a late exact count beats "can't count it right now"
-    recallNeed ? prefetchHistory(ctx.channel, recallNeed, recallNeed.footprint ? 6_000 : recallNeed.topChatters || recallNeed.userSpread ? 3_000 : undefined) : null,
+  // "i never said that": what the last reply rested on is struck off before anything is built from it
+  const typed = ctx.displayQuery ?? query
+  ctx.dispute = settleDispute(typed, ctx.user, ctx.channel, PUSHBACK_RE.test(typed))
+  const recallNeed = quoteAsk ? null : ctx.dispute ? (hslogsEnabled() ? disputeNeed(ctx.dispute, ctx.channel) : null) : factsWho ? personNeed(factsWho, ctx.channel) : planRecallPrefetch(query, ctx.channel, ctx.user)
+  const [fetched, drawn] = await Promise.all([
+    recallNeed ? prefetchHistory(ctx.channel, recallNeed, historyBudget(recallNeed)) : null,
     quoteAsk ? drawQuote(ctx.channel, ctx.displayQuery ?? query, { asker: ctx.user }) : null,
   ])
+  // asked for older lines and got none back: "couldn't read them", never "there aren't any"
+  const history: RemoteHistory | null = fetched ?? (recallNeed ? { unread: true } : null)
   if (drawn) log(`ai: quote draw ${drawn.quote ? `${drawn.quote.user} ${drawn.quote.at.slice(0, 10)}` : 'none'}${drawn.wanted ? ` (from ${drawn.wanted})` : ''}${drawn.span ? ` [${drawn.span.label}]` : ''}`)
   // a card ask reads scryfall first (free, keyless, ~5s ceiling, fail-soft): a hit is the answer as
   // data, a miss is a note that stops the model guessing a game. any other ask returns at once.
@@ -1005,6 +1013,16 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         if (retry(`You didn't quote the drawn line. ${RETRY_TAIL}Quote exactly this, word for word: "${lostQuote}"`)) continue
         return miss('fake_quote_blocked')
       }
+      // "you said", "N times", "N days ago": held to the lines that person really typed. code
+      // only, never a second call: the unbacked part is cut
+      if (!isCreative && !isPasta && !contextSections.some((x) => x.name === 'personFacts' || x.name === 'quote')) {
+        let checked: ReturnType<typeof verifyHistory> = null
+        try { checked = verifyHistory({ text: result.text, query, asker: ctx.user, channel: ctx.channel, context: userMessage }) } catch (e) { log(`ai: history check failed: ${(e as Error).message}`) }
+        if (checked) {
+          log(`ai: history claim cut (${checked.faults.join(' / ')}): ${JSON.stringify(result.text)}`)
+          result.text = checked.text
+        }
+      }
       // punctuation-streak backstop. the SHAPE nudge in the context handles most of this for
       // free; this catches the times the model writes its fourth identical clause—clause in a
       // row anyway. style is not correctness: it costs ONE extra call and never rejects the
@@ -1097,7 +1115,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         if (about || searched > 0) noteSubject(ctx.channel, subject && !about ? subject.ask : loggedQuery, result.text, about)
         else if (mtg.result?.hit) dropSubject(ctx.channel)
         // fire-and-forget memo + fact extraction (force both on identity requests)
-        maybeExtractFacts(ctx.user, loggedQuery, result.text, isRememberReq).catch(() => {})
+        maybeExtractFacts(ctx.user, loggedQuery, isRememberReq).catch(() => {})
         if (isRememberReq) {
           setTimeout(() => maybeUpdateMemo(ctx.user!, true, ctx.channel).catch(() => {}), 3_000)
         } else {

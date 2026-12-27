@@ -18,7 +18,7 @@ mock.module('./db', () => ({
   getOrCreateUser: mock(() => 1),
 }))
 
-mock.module('./log', () => ({ log: mock(() => {}) }))
+mock.module('./log', () => ({ log: mock(() => {}), warn: mock(() => {}) }))
 
 const { SELF_STATE_RE, botStateReport, registerStateProvider, resetProvidersForTest } = await import('./bot-state')
 const { addDirective, resetForTest: resetDirectives } = await import('./directives')

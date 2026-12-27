@@ -138,6 +138,12 @@ export function buildChatStr(entries: ChatEntry[], botName?: string, asker?: str
     }
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
+  // who else posted it: a line only two people typed must never be pinned on the first alone
+  const also = (m: ChatEntry): string => {
+    const first = m.user.toLowerCase(), key = m.text.trim()
+    const names = [...new Map(entries.filter((e) => e.kind !== 'event' && e.text.trim() === key && e.user.toLowerCase() !== first).map((e) => [e.user.toLowerCase(), e.user])).values()]
+    return names.length ? ` (also ${names.slice(0, 4).join(', ')}${names.length > 4 ? ` +${names.length - 4}` : ''})` : ''
+  }
   const seen = new Set<string>()
   const deduped = entries.filter((m) => {
     const key = m.text.trim()
@@ -155,7 +161,7 @@ export function buildChatStr(entries: ChatEntry[], botName?: string, asker?: str
     if (m.kind === 'event') return count > 1 ? `> ${text} ×${count}` : `> ${text}`
     const isBotLine = !!botName && m.user.toLowerCase() === botName
     const user = isBotLine ? 'you' : m.user.replace(/[:\n]/g, '') + (m.mod ? ' [mod]' : '') + (m.tag ? ` [${m.tag}]` : '')
-    return count > 1 ? `> ${user}: ${text} ×${count}` : `> ${user}: ${text}`
+    return count > 1 ? `> ${user}: ${text} ×${count}${also(m)}` : `> ${user}: ${text}`
   })
   const header = 'Recent chat:\n'
   let total = header.length + 1

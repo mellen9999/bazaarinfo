@@ -4,6 +4,7 @@ import { resolve } from 'path'
 
 import { log } from './log'
 import { stripMetaTraits } from './memo-hygiene'
+import { isGrounded, isJunkNote } from './people-notes'
 
 const DB_PATH = resolve(homedir(), '.bazaarinfo.db')
 
@@ -90,6 +91,8 @@ let stmts: {
 // (live 2026-11-22: a person-trivia round asked for luna_bright's "most looked-up item" and
 // the answer was four `!b test`s). one-char queries are the same accident.
 const PROBE_QUERIES = ['test', 'testing', 'hello', 'hi', 'hey', 'ping', 'yo', 'lol']
+// looked up once is not a favourite
+const FAV_MIN_LOOKUPS = 3
 const NOT_PROBE = `LENGTH(TRIM(query)) > 1 AND LOWER(TRIM(query)) NOT IN (${PROBE_QUERIES.map((q) => `'${q}'`).join(', ')})`
 
 function prepareStatements() {
@@ -121,7 +124,7 @@ function prepareStatements() {
     selectUserFav: db.prepare(
       `SELECT match_name, COUNT(*) as cnt FROM commands
        WHERE user_id = ? AND match_name IS NOT NULL AND cmd_type NOT IN ('miss', 'ai') AND ${NOT_PROBE}
-       GROUP BY match_name ORDER BY cnt DESC LIMIT 1`,
+       GROUP BY match_name HAVING cnt >= ${FAV_MIN_LOOKUPS} ORDER BY cnt DESC LIMIT 1`,
     ),
     channelLeaderboard: db.prepare(
       `SELECT u.username, COUNT(*) as total_commands FROM commands c
@@ -231,29 +234,29 @@ function prepareStatements() {
     ),
     recentAsks: db.prepare(
       `SELECT query, response, created_at FROM ask_queries
-       WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+       WHERE user_id = ? AND disputed = 0 ORDER BY created_at DESC, id DESC LIMIT ?`,
     ),
     searchAskFTS: db.prepare(
       `SELECT u.username, aq.query, aq.response, aq.created_at
        FROM ask_fts f
        JOIN ask_queries aq ON aq.id = f.rowid
        LEFT JOIN users u ON aq.user_id = u.id
-       WHERE ask_fts MATCH ? AND aq.channel = ?
+       WHERE ask_fts MATCH ? AND aq.channel = ? AND aq.disputed = 0
        ORDER BY bm25(ask_fts), aq.created_at DESC LIMIT ?`,
     ),
-    selectMemo: db.prepare('SELECT memo, ask_count_at FROM user_memos WHERE username = ?'),
+    selectMemo: db.prepare('SELECT memo, ask_count_at FROM user_memos WHERE username = ? AND grounded = 1'),
     upsertMemo: db.prepare(
-      `INSERT INTO user_memos (username, memo, ask_count_at, updated_at)
-       VALUES (?, ?, ?, datetime('now'))
-       ON CONFLICT(username) DO UPDATE SET memo = excluded.memo, ask_count_at = excluded.ask_count_at, updated_at = datetime('now')`,
+      `INSERT INTO user_memos (username, memo, ask_count_at, updated_at, grounded)
+       VALUES (?, ?, ?, datetime('now'), 1)
+       ON CONFLICT(username) DO UPDATE SET memo = excluded.memo, ask_count_at = excluded.ask_count_at, updated_at = datetime('now'), grounded = 1`,
     ),
     recentAsksForMemo: db.prepare(
       `SELECT aq.query, aq.response FROM ask_queries aq
        WHERE aq.user_id = ? AND aq.response IS NOT NULL
        ORDER BY aq.created_at DESC LIMIT ?`,
     ),
-    insertUserFact: db.prepare('INSERT INTO user_facts (username, fact) VALUES (?, ?)'),
-    getUserFacts: db.prepare('SELECT fact FROM user_facts WHERE LOWER(username) = ? ORDER BY created_at DESC LIMIT ?'),
+    insertUserFact: db.prepare('INSERT INTO user_facts (username, fact, source) VALUES (?, ?, ?)'),
+    getUserFacts: db.prepare('SELECT id, fact, source, created_at FROM user_facts WHERE LOWER(username) = ? AND source IS NOT NULL AND denied = 0 ORDER BY created_at DESC, id DESC LIMIT ?'),
     countUserFacts: db.prepare('SELECT COUNT(*) as cnt FROM user_facts WHERE LOWER(username) = ?'),
     userMessagesDetailed: db.prepare(
       'SELECT username, message, created_at FROM chat_messages WHERE LOWER(username) = ? AND channel = ? ORDER BY created_at DESC LIMIT ?',
@@ -360,7 +363,7 @@ type WriteOp =
   | { type: 'incr_commands'; userId: number }
   | { type: 'incr_asks'; userId: number }
   | { type: 'summary'; channel: string; sessionId: number; summary: string; msgCount: number }
-  | { type: 'user_fact'; username: string; fact: string }
+  | { type: 'user_fact'; username: string; fact: string; source: string | null }
   | { type: 'badges'; username: string; channel: string; snapshot: string }
   | { type: 'badges_clear'; username: string; channel: string }
 
@@ -409,7 +412,7 @@ export function flushWrites() {
             stmts.insertSummary.run(op.channel, op.sessionId, op.summary, op.msgCount)
             break
           case 'user_fact':
-            stmts.insertUserFact.run(op.username, op.fact)
+            stmts.insertUserFact.run(op.username, op.fact, op.source)
             break
           case 'badges':
             stmts.upsertBadges.run(op.username, op.channel, op.snapshot)
@@ -433,7 +436,7 @@ export function flushWrites() {
           case 'incr_commands': stmts.incrUserCommands.run(op.userId); break
           case 'incr_asks': stmts.incrUserAsks.run(op.userId); break
           case 'summary': stmts.insertSummary.run(op.channel, op.sessionId, op.summary, op.msgCount); break
-          case 'user_fact': stmts.insertUserFact.run(op.username, op.fact); break
+          case 'user_fact': stmts.insertUserFact.run(op.username, op.fact, op.source); break
           case 'badges': stmts.upsertBadges.run(op.username, op.channel, op.snapshot); break
           case 'badges_clear': stmts.deleteBadges.run(op.username, op.channel); break
         }
@@ -1076,6 +1079,26 @@ const migrations: (() => void)[] = [
       username TEXT PRIMARY KEY,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`)
+  },
+  // migration 45: notes about people carry their proof. source = the chatter's own line, filled
+  // from the ask a note was drawn from where it is still held and does back it. a note or memo
+  // without proof stays stored and unread. denied = they said it's wrong. disputed = so was the reply.
+  () => {
+    const add = (table: string, col: string, type: string) => {
+      const has = (db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === col)
+      if (!has) db.run(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`)
+    }
+    add('user_facts', 'source', 'TEXT')
+    add('user_facts', 'denied', 'INTEGER NOT NULL DEFAULT 0')
+    add('user_memos', 'grounded', 'INTEGER NOT NULL DEFAULT 0')
+    add('ask_queries', 'disputed', 'INTEGER NOT NULL DEFAULT 0')
+    const asks = db.prepare(`SELECT a.query FROM ask_queries a JOIN users u ON u.id = a.user_id
+      WHERE LOWER(u.username) = LOWER(?) AND a.created_at BETWEEN datetime(?, '-30 seconds') AND datetime(?, '+5 seconds') ORDER BY a.id DESC`)
+    for (const f of db.query('SELECT id, username, fact, created_at FROM user_facts').all() as { id: number; username: string; fact: string; created_at: string }[]) {
+      if (isJunkNote(f.fact)) continue
+      const hit = (asks.all(f.username, f.created_at, f.created_at) as { query: string }[]).find((a) => isGrounded(f.fact, a.query))
+      if (hit) db.run('UPDATE user_facts SET source = ? WHERE id = ?', [hit.query.slice(0, 200), f.id])
+    }
   },
 ]
 
@@ -1766,10 +1789,8 @@ export function getUserMessagesOldest(username: string, channel: string, limit =
   ).all(username.toLowerCase(), channel, limit) as FTSResult[]
 }
 
-// one UTC day of the retained chat ('YYYY-MM-DD'), oldest first, optionally one chatter's
-export function getChatOnDay(channel: string, day: string, limit = 400, username?: string): FTSResult[] {
-  const from = `${day} 00:00:00`
-  const to = `${day} 23:59:59`
+/** chat between two instants ('YYYY-MM-DD HH:MM:SS' utc, inclusive), oldest first, optionally one chatter's */
+export function getChatBetween(channel: string, from: string, to: string, limit = 5000, username?: string): FTSResult[] {
   return username
     ? db.query('SELECT username, message, created_at FROM chat_messages WHERE LOWER(username) = ? AND channel = ? AND created_at BETWEEN ? AND ? ORDER BY created_at ASC LIMIT ?').all(username.toLowerCase(), channel, from, to, limit) as FTSResult[]
     : db.query('SELECT username, message, created_at FROM chat_messages WHERE channel = ? AND created_at BETWEEN ? AND ? ORDER BY created_at ASC LIMIT ?').all(channel, from, to, limit) as FTSResult[]
@@ -1786,7 +1807,7 @@ export function getRandomChatLines(channel: string, limit = 200, username?: stri
 
 // user's top looked-up items. minCount drops items looked up fewer times than that —
 // rows come back count-desc, so the survivors are still the top ones.
-export function getUserTopItems(username: string, limit = 5, minCount = 1): string[] {
+export function getUserTopItems(username: string, limit = 5, minCount = FAV_MIN_LOOKUPS): string[] {
   const lower = username.toLowerCase()
   const rows = stmts.userTopItems.all(lower, limit) as { match_name: string; cnt: number }[]
   return rows.filter((r) => r.cnt >= minCount).map((r) => r.match_name)
@@ -1990,7 +2011,13 @@ export function searchAskFTS(channel: string, ftsQuery: string, limit = 5): AskF
 export interface MemoRow { memo: string; ask_count_at: number }
 
 export function getUserMemo(username: string): MemoRow | null {
-  return stmts.selectMemo.get(username.toLowerCase()) as MemoRow | null
+  const row = stmts.selectMemo.get(username.toLowerCase()) as MemoRow | null
+  return row?.memo ? row : null
+}
+
+/** the ask count the memo was last written at, also when nothing could be backed and it is empty */
+export function getMemoAskCount(username: string): number | null {
+  return (stmts.selectMemo.get(username.toLowerCase()) as MemoRow | null)?.ask_count_at ?? null
 }
 
 export function upsertUserMemo(username: string, memo: string, askCount: number) {
@@ -2033,14 +2060,48 @@ export function getBotStats(): { totalUsers: number; totalCommands: number; tota
 
 // --- user facts helpers ---
 
-export function insertUserFact(username: string, fact: string): void {
-  writeQueue.push({ type: 'user_fact', username: username.toLowerCase(), fact })
+/** source = the chatter's own line the note came from. a note without one is kept but never read back */
+export function insertUserFact(username: string, fact: string, source: string | null = null): void {
+  writeQueue.push({ type: 'user_fact', username: username.toLowerCase(), fact, source })
   scheduleFlush()
 }
 
+export interface UserNote { id: number; fact: string; source: string; created_at: string }
+
+export function getUserNotes(username: string, limit = 10): UserNote[] {
+  return stmts.getUserFacts.all(username.toLowerCase(), limit) as UserNote[]
+}
+
+/** notes with their proof attached: the day and the words they were said in */
 export function getUserFacts(username: string, limit = 10): string[] {
-  const rows = stmts.getUserFacts.all(username.toLowerCase(), limit) as { fact: string }[]
-  return rows.map(r => r.fact)
+  return getUserNotes(username, limit).map((n) => {
+    const line = n.source.replace(/\s+/g, ' ').replace(/"/g, "'")
+    return `${n.fact} (said ${n.created_at.slice(0, 10)}: "${line.length > 60 ? line.slice(0, 60) + '…' : line}")`
+  })
+}
+
+/** the chatter says these notes are wrong: never read back again. rows stay as the record of the denial */
+export function denyUserNotes(ids: number[]): void {
+  for (const id of ids) db.run('UPDATE user_facts SET denied = 1 WHERE id = ?', [id])
+}
+export function addDeniedNote(username: string, note: string, line: string): void {
+  db.run('INSERT INTO user_facts (username, fact, source, denied) VALUES (?, ?, ?, 1)', [username.toLowerCase(), note, line])
+}
+export function getDeniedNotes(username: string): string[] {
+  return (db.query('SELECT fact FROM user_facts WHERE LOWER(username) = ? AND denied = 1').all(username.toLowerCase()) as { fact: string }[]).map((r) => r.fact)
+}
+
+/** swap a memo's text without touching its refresh clock */
+export function setUserMemoText(username: string, memo: string): void {
+  db.run('UPDATE user_memos SET memo = ? WHERE username = ?', [memo, username.toLowerCase()])
+}
+
+/** the bot's reply to this chatter was wrong: it never comes back as history */
+export function disputeAsk(username: string, response: string): void {
+  flushWrites()
+  db.run(`UPDATE ask_queries SET disputed = 1 WHERE id = (
+    SELECT a.id FROM ask_queries a JOIN users u ON u.id = a.user_id
+    WHERE LOWER(u.username) = ? AND a.response = ? ORDER BY a.id DESC LIMIT 1)`, [username.toLowerCase(), response])
 }
 
 export function getUserFactCount(username: string): number {

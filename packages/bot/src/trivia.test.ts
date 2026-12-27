@@ -166,6 +166,7 @@ mock.module('./db', () => ({
 
 mock.module('./log', () => ({
   log: mock(() => {}),
+  warn: mock(() => {}),
 }))
 
 // PauseChamp is the one emote the emote-stripping tests need recognized;

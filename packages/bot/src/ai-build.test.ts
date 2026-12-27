@@ -379,14 +379,14 @@ describe('buildChatStr — a spammed paste reads as one line, not N chatters', (
 
 describe('buildUserContext — stored facts get restated sparingly, not every reply', () => {
   it('injects facts on a self-referential ask', () => {
-    db.insertUserFact('factuser1', 'loves ranked wolf')
+    db.insertUserFact('factuser1', 'loves ranked wolf', 'i love ranked wolf')
     db.flushWrites()
     const out = buildUserContext('factuser1', 'factchannel1', false, false, 'what do you know about my build')
-    expect(out).toContain('Facts: loves ranked wolf')
+    expect(out).toMatch(/Facts: loves ranked wolf \(said \d{4}-\d\d-\d\d: "i love ranked wolf"\)/)
   })
 
   it('drops a fact the channel has already heard back recently on an unrelated ask', () => {
-    db.insertUserFact('factuser2', 'plays ranked wolf')
+    db.insertUserFact('factuser2', 'plays ranked wolf', 'i play ranked wolf')
     db.flushWrites()
     cacheExchange('someoneelse', 'q', 'yeah ranked wolf is busted rn', 'factchannel2')
     const out = buildUserContext('factuser2', 'factchannel2', false, false, 'what should factuser2 try next')
@@ -394,8 +394,8 @@ describe('buildUserContext — stored facts get restated sparingly, not every re
   })
 
   it('keeps a fact that has not been echoed while still dropping one that has', () => {
-    db.insertUserFact('factuser3', 'plays ranked wolf')
-    db.insertUserFact('factuser3', 'collects fireworks')
+    db.insertUserFact('factuser3', 'plays ranked wolf', 'i play ranked wolf')
+    db.insertUserFact('factuser3', 'collects fireworks', 'i collect fireworks')
     db.flushWrites()
     cacheExchange('someoneelse', 'q', 'yeah ranked wolf is busted rn', 'factchannel3')
     const out = buildUserContext('factuser3', 'factchannel3', false, false, 'what should factuser3 try next')
@@ -432,7 +432,7 @@ describe('buildUserContext — stored facts get restated sparingly, not every re
   })
 
   it('first-msg flag leads ahead of an existing fact section', () => {
-    db.insertUserFact('firstmsguser', 'mains vanessa')
+    db.insertUserFact('firstmsguser', 'mains vanessa', 'i main vanessa')
     db.flushWrites()
     const out = buildUserContext('firstmsguser', 'flagchannel4', false, false, 'what do i main', { firstMsg: true })
     expect(out?.indexOf('first message ever')).toBeLessThan(out.indexOf('Facts:'))
@@ -451,7 +451,7 @@ describe('buildChattersContext — skips stream-event sentinel entries', () => {
   })
 
   it('still profiles a real chatter alongside a skipped event entry', () => {
-    db.insertUserFact('chatterprofileuser', 'plays ranked wolf')
+    db.insertUserFact('chatterprofileuser', 'plays ranked wolf', 'i play ranked wolf')
     db.flushWrites()
     const out = buildChattersContext(
       [

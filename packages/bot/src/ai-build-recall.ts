@@ -3,7 +3,10 @@
 import * as db from './db'
 import { getSummary } from './chatbuf'
 import { formatAge } from './ai-cache'
-import { buildFTSQuery, buildFTSQueryLoose, buildChatRecallFTS, findReferencedUser, RECALL_INTENT, parseChatTimeWindow, parseChatDay } from './ai-query'
+import { etDate, parseChatSpan, parseRollingSpan, rowTs, stamp, type ChatSpan } from './chat-span'
+import { overlap, pointWords } from './people-notes'
+import { etClock } from './et'
+import { buildFTSQuery, buildFTSQueryLoose, buildChatRecallFTS, findReferencedUser, isRecallAsk, namedChatter, ASK_WORDS, MISSED_RE, DAY_TOPIC, parseChatTimeWindow, parseChatDay } from './ai-query'
 import { isPastaRecall, findChatPasta, pastaText, pastaKeywords } from './pasta'
 import { stripChatMessage } from './ai-build-chat'
 import { isTitleQuery } from './channel-title'
@@ -116,7 +119,11 @@ function buildContentRecall(query: string, channel: string, timeWindow: ReturnTy
   const ftsQuery = buildChatRecallFTS(query, '')
   if (!ftsQuery) return ''
 
-  const hits = mergeHistory(db.searchChatFTS(channel, ftsQuery, 20), remote?.content)
+  // the bot's own lines are in the log too, and "who said x" must never find the bot saying it
+  const bot = (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()
+  const ask = query.toLowerCase().trim()
+  const hits = mergeHistory(db.searchChatFTS(channel, ftsQuery, 40), remote?.content)
+    .filter((h) => h.username.toLowerCase() !== bot && !BOT_LOGINS.has(h.username.toLowerCase()) && !h.message.toLowerCase().includes(ask))
   if (hits.length === 0) return ''
 
   let filtered = hits
@@ -137,13 +144,26 @@ function buildContentRecall(query: string, channel: string, timeWindow: ReturnTy
     if (unique.length >= 8) break
   }
 
-  const lines = unique.map((h) => `[${formatAge(h.created_at, now)}] ${h.username}: ${h.message.replace(/\n/g, ' ').slice(0, 220)}`)
+  const lines = unique.map((h) => `[${stamp(h.created_at, now)}] ${h.username}: ${h.message.replace(/\n/g, ' ').slice(0, 220)}`)
   let text = `Chat ${label} (no specific user):\n${lines.join('\n')}`
   if (text.length > 1200) text = text.slice(0, 1200)
   return text
 }
 
 const FIRST_PERSON_RE = /\b(i\s|my\s|me\b|i'v?e?\b|myself)\b/i
+// "tell me what happened yesterday" and "what did i miss" are not about the asker's own lines
+const aboutAsker = (query: string) => !MISSED_RE.test(query) && FIRST_PERSON_RE.test(query.replace(/\b(?:tell|show|give|remind|let|fill|help|catch) (?:me|us)\b/gi, ' '))
+
+/** whose lines an ask is after: someone named, else the asker on "i"/"my" */
+function recallTarget(query: string, channel: string, asker?: string, remote?: RemoteHistory | null): string | null {
+  return findReferencedUser(query, channel, remote) ?? (asker && aboutAsker(query) ? asker.toLowerCase() : null)
+}
+
+/** the stretch of time the ask names. without a person it takes a chat word ("who won yesterday" isn't one) */
+function recallSpan(query: string, user: string | null): ChatSpan | null {
+  if (user) return parseChatSpan(query) ?? parseRollingSpan(query)
+  return DAY_TOPIC.test(query.toLowerCase()) && !PASTA_INTENT_RE.test(query) ? parseChatSpan(query) : null
+}
 const COUNT_INTENT_RE = /\b(how many|how often|count|times|frequently|frequency)\b/i
 const WANTS_OLDEST_RE = /\b(earliest|first|oldest)\b/i
 const MSG_TOTAL_RE = /\b(?:messages?|msgs?|chatted|typed|talked)\b/i
@@ -164,7 +184,7 @@ function tenureTarget(query: string, channel: string, asker?: string, remote?: R
   const bot = (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()
   const user = findReferencedUser(query, channel, remote) ?? (at && at !== bot ? at : null)
   if (user) return user
-  return asker && FIRST_PERSON_RE.test(query) ? asker.toLowerCase() : null
+  return asker && aboutAsker(query) ? asker.toLowerCase() : null
 }
 
 // how long and how much someone has chatted here: heatsync's whole history, local as the floor
@@ -180,10 +200,14 @@ function buildTenure(user: string, channel: string, remote?: RemoteHistory | nul
   return rp && !rp.exists ? `${user} has no chat logged in #${channel} — say so plainly.` : ''
 }
 
-function countWord(query: string): RegExpMatchArray | null {
-  return query.match(/(?:say|said|type|typed|wrote|write|mention|spam)\s+["']?([^"'?,!.]+)["']?/i)
-    ?? query.match(/"([^"]+)"/)
-    ?? query.match(/'([^']+)'/)
+// "how many times did i say kekw today": the word is kekw, "today" is when
+const WHEN_TAIL = /\s+(?:yesterday|today|tonight|ever|so far|here|in (?:this |the )?(?:chat|stream)|all time|last night|(?:this|last|past) (?:week|month|year|stream)|(?:in |over )?(?:the )?(?:last|past) (?:\w+ )?(?:hours?|days?|weeks?|months?|years?)|(?:\d+|an?|two|three|a few) (?:minutes?|hours?|days?|weeks?|months?|years?) ago)$/i
+function countWord(query: string): string | null {
+  const quoted = query.match(/"([^"]+)"/) ?? query.match(/(?:^|\s)'([^']+)'/)
+  if (quoted) return quoted[1].trim() || null
+  let word = query.match(/(?:say|said|type|typed|wrote|write|mention|spam)\s+([^"'?,!.]+)/i)?.[1].trim()
+  while (word && WHEN_TAIL.test(word)) word = word.replace(WHEN_TAIL, '').trim()
+  return word || null
 }
 
 /** the span of an asked window that local no longer holds, or undefined when local covers it */
@@ -212,6 +236,9 @@ export function chatterRankWindow(query: string): 7 | 30 | 90 | 'all' | null {
   if (/\b(?:90 days|(?:3|three) months|quarter)\b/.test(q)) return 90
   return 'all'
 }
+
+// "who said the thing about rats", "did anyone mention x"
+const WHO_SAID_RE = /\b(?:who|anyone|anybody|somebody|someone)\b.{0,20}\b(?:said|say|says|saying|mention\w*|talk\w*|asked|typed|wrote)\b/i
 
 // "how many times has chat said KEKW", "when did anyone first say lollipop"
 const CHAT_WIDE_COUNT_RE = /\b(?:how (?:many times|often)|count|first (?:time )?(?:say|said|typed)|first person to (?:say|type))\b/i
@@ -244,7 +271,8 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
   const at = query.match(/@([a-zA-Z0-9_]+)/)?.[1]?.toLowerCase()
   const timeWindow = parseChatTimeWindow(query)
   const day = parseChatDay(query)
-  if (!RECALL_INTENT.test(query) && !at && !timeWindow && !day) return null
+  const named = namedChatter(query, channel, asker)
+  if (!isRecallAsk(query) && !at && !timeWindow && !day && !named) return null
 
   const need: HistoryNeed = {}
   const floor = db.getOldestChatTs(channel)
@@ -255,16 +283,27 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
     user = at
     need.profiles = [at] // existence: they may only exist in the older history
   }
-  if (!user && asker && FIRST_PERSON_RE.test(query)) user = asker.toLowerCase()
+  if (!user) user = named ?? recallTarget(query, channel, asker)
 
   // one specific day: local answers it outright unless the day is at or past its edge
   if (day) {
     if (floor && day > floor.slice(0, 10)) return null
     return { day, ...(user ? { user } : {}) }
   }
+  const span = recallSpan(query, user)
+  const counting = COUNT_INTENT_RE.test(query)
+  if (span && !(counting && span.rolling)) {
+    if (floor && rowTs(span.from) >= floor) return null
+    const from = new Date(span.from).toISOString()
+    const to = new Date(span.to).toISOString()
+    if (!counting || !user) return { span: { from, to }, ...(user ? { user } : {}) }
+    const word = countWord(query)
+    // the days local no longer holds are counted by heatsync, the rest here
+    return word ? { user, words: { term: word, from, to: floor && isoZ(floor) < to ? isoZ(floor) : to } } : { user, span: { from, to } }
+  }
 
   if (!user) {
-    const term = CHAT_WIDE_COUNT_RE.test(query) ? countWord(query)?.[1]?.trim() : undefined
+    const term = CHAT_WIDE_COUNT_RE.test(query) ? countWord(query) : undefined
     if (term) need.footprint = term
     if (PASTA_INTENT_RE.test(query)) need.windowPastas = windowPastaNeed(query, channel)
     const fts = buildChatRecallFTS(query, '')
@@ -276,7 +315,7 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
   const countWin = COUNT_INTENT_RE.test(query) ? countWindow(query) : null
   if (countWin) {
     if (countWin.sinceExpr === null) (need.profiles ??= []).push(user)
-    const word = countWord(query)?.[1]?.trim()
+    const word = countWord(query)
     if (word) {
       const horizon = db.getUserMessagesOldest(user, channel, 1)[0]?.created_at
       const days = countWin.sinceExpr ? Number(countWin.sinceExpr.match(/-(\d+) days/)?.[1] ?? 0) : null
@@ -303,7 +342,7 @@ export function planRecallPrefetch(query: string, channel: string, asker?: strin
     if (text) need.userSearch = text
     if (db.getUserMessagesDetailed(user, channel, 10).length < 10) need.userRecent = true // 10 local rows leave no room for older ones
   }
-  return need
+  return need.userOldest || need.userSearch || need.userRecent || need.profiles ? need : null
 }
 
 function buildChatterRank(window: 7 | 30 | 90 | 'all', channel: string, remote?: RemoteHistory | null): string {
@@ -322,7 +361,7 @@ function buildChatterRank(window: 7 | 30 | 90 | 'all', channel: string, remote?:
 
 function buildChatWideCount(query: string, remote?: RemoteHistory | null): string {
   if (!CHAT_WIDE_COUNT_RE.test(query)) return ''
-  const term = countWord(query)?.[1]?.trim()
+  const term = countWord(query)
   if (!term) return ''
   const f = remote?.footprint
   if (!f || typeof f.count !== 'number') return `Chat-wide count for "${term}": no exact number right now. say so; never guess one.`
@@ -332,9 +371,61 @@ function buildChatWideCount(query: string, remote?: RemoteHistory | null): strin
 }
 
 const DAY_LINES = 12
+const ASK_POINTS = new Set(pointWords([...ASK_WORDS].join(' ')))
+/** what the ask wants the lines to be about */
+const topicOf = (query: string, user: string | null) => pointWords(query.replace(/@\w+/g, ' ')).filter((w) => !ASK_POINTS.has(w) && w !== user && !(user && user.startsWith(w)))
+
+/** lines on the topic first (most of its words, then newest), then an even spread of the rest */
+function pickLines<T extends { message: string }>(rows: T[], topic: string[], max: number): { lines: T[]; matched: number } {
+  const hits = topic.length
+    ? rows.map((r, i) => ({ r, i, n: topic.filter((w) => overlap(w, r.message) > 0).length })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n || b.i - a.i).slice(0, max - 4).map((x) => x.r)
+    : []
+  const rest = rows.filter((r) => !hits.includes(r))
+  const room = max - hits.length
+  const spread = rest.length <= room ? rest : Array.from({ length: room }, (_, i) => rest[Math.floor((i * rest.length) / room)])
+  const keep = new Set([...hits, ...spread])
+  return { lines: rows.filter((r) => keep.has(r)), matched: hits.length }
+}
+
+// chat over a stretch of time, someone's or everyone's: only lines from inside it
+function buildSpanRecall(span: ChatSpan, channel: string, user: string | null, query: string, remote?: RemoteHistory | null): string {
+  const bot = (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()
+  const ask = query.toLowerCase().trim()
+  const local = db.getChatBetween(channel, rowTs(span.from), rowTs(span.to), user ? 5_000 : 40_000, user ?? undefined)
+  const rows = mergeHistory(local, remote?.day, { oldestFirst: true })
+    .filter((r) => !BOT_LOGINS.has(r.username.toLowerCase()) && r.username.toLowerCase() !== bot && !/^[!/]/.test(r.message.trim()) && r.message.trim().length >= 6 && !r.message.toLowerCase().includes(ask))
+  const who = user ? ` from ${user}` : ''
+  if (!rows.length) {
+    const floor = db.getOldestChatTs(channel)
+    const asked = !!remote?.day || (!!floor && rowTs(span.from) >= floor)
+    if (remote?.firstDay && etDate(span.to) < remote.firstDay) return `Chat ${span.label}: the logs only go back to ${remote.firstDay}. say that; never invent lines.`
+    return asked
+      ? `Chat ${span.label}: nothing logged${who}. say you can't find anything from then; never invent lines.${user ? ` ${lastTyped(user, channel, remote)}` : ''}`
+      : `Chat ${span.label}: couldn't read that far back right now. say so; never invent lines.`
+  }
+  const topic = topicOf(query, user)
+  const { lines: pick, matched } = pickLines(rows, topic, DAY_LINES)
+  const multiDay = span.to - span.from > 30 * 3_600_000
+  const lines = pick.map((r) => {
+    const t = Date.parse(r.created_at.replace(' ', 'T') + 'Z')
+    return `[${multiDay ? `${etDate(t)} ` : ''}${etClock(t)}] ${r.username}: ${stripChatMessage(r.message).slice(0, 160)}`
+  })
+  const miss = topic.length && !matched ? ` none of them mentions what was asked (${topic.slice(0, 5).join(', ')}): say you can't find that.` : ''
+  return clip(`Chat ${span.label}${who} (real logged lines, ${pick.length} shown of ${rows.length} logged — answer from these, never invent).${miss}\n${lines.join('\n')}`, 1400)
+}
+
+const clip = (text: string, max: number) => (text.length <= max ? text : text.slice(0, text.lastIndexOf('\n', max) > 0 ? text.lastIndexOf('\n', max) : max))
+
+/** when they last typed here, so nobody is "gone for months" two minutes after a message */
+function lastTyped(user: string, channel: string, remote?: RemoteHistory | null): string {
+  const local = db.getUserMessagesDetailed(user, channel, 1)[0]?.created_at
+  const old = remote?.profiles?.get(user)?.last_seen
+  return local ? `last typed here ${stamp(local, Date.now())}.` : old ? `last typed here ${old.slice(0, 10)}.` : ''
+}
+
 function buildDayRecall(day: string, channel: string, user: string | null, remote?: RemoteHistory | null): string {
   const bot = (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()
-  const local = db.getChatOnDay(channel, day, 400, user ?? undefined)
+  const local = db.getChatBetween(channel, `${day} 00:00:00`, `${day} 23:59:59`, user ? 5_000 : 40_000, user ?? undefined)
   const rows = mergeHistory(local, remote?.day, { oldestFirst: true })
     .filter((r) => !BOT_LOGINS.has(r.username.toLowerCase()) && r.username.toLowerCase() !== bot && !/^[!/]/.test(r.message.trim()) && r.message.trim().length >= 6)
   const who = user ? ` from ${user}` : ''
@@ -362,20 +453,28 @@ export function buildChatRecall(query: string, channel: string, asker?: string, 
   const tenure = tenureTarget(query, channel, asker, remote)
   if (tenure) return buildTenure(tenure, channel, remote)
 
-  const hasMention = /@[a-zA-Z0-9_]+/.test(query)
-  const hasIntent = RECALL_INTENT.test(query)
+  const at = query.match(/@([a-zA-Z0-9_]+)/)?.[1]?.toLowerCase()
+  const hasIntent = isRecallAsk(query)
   const timeWindow = parseChatTimeWindow(query)
   // any recall signal counts as entry — time-window alone catches "yesterday's pasta"
-  if (!hasIntent && !hasMention && !timeWindow && !parseChatDay(query)) return ''
+  const named = namedChatter(query, channel, asker)
+  if (!hasIntent && !at && !timeWindow && !parseChatDay(query) && !named) return ''
 
-  let user = findReferencedUser(query, channel, remote)
-  // first-person pronouns ("i sent you", "my messages", "me") → asker is the target
-  if (!user && asker && FIRST_PERSON_RE.test(query)) {
-    user = asker.toLowerCase()
-  }
+  const user = recallTarget(named && !query.includes('@') ? `@${named} ${query}` : query, channel, asker, remote)
   const day = parseChatDay(query)
   if (day) return buildDayRecall(day, channel, user, remote)
-  if (!user) return [buildChatWideCount(query, remote), buildContentRecall(query, channel, timeWindow, remote)].filter(Boolean).join('\n')
+  const span = recallSpan(query, user)
+  if (!user) {
+    if (at && hasIntent && at !== (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase()) {
+      return `Chat history (${at}): ${remote?.unread ? `nothing in the last ${db.RETENTION_DAYS.chat} days, and the older logs couldn't be read right now` : 'nobody by that name has a line in this chat\'s logs'}. say so; never make up anything about them.`
+    }
+    if (span) return buildSpanRecall(span, channel, null, query, remote)
+    const found = [buildChatWideCount(query, remote), buildContentRecall(query, channel, timeWindow, remote)].filter(Boolean).join('\n')
+    return found || (WHO_SAID_RE.test(query) ? `Chat history: no logged line matches that${remote?.unread ? ` in the last ${db.RETENTION_DAYS.chat} days, and older logs couldn't be read right now` : ''}. say you can't find it; never name someone.` : '')
+  }
+  if (span && !(COUNT_INTENT_RE.test(query) && span.rolling)) {
+    return COUNT_INTENT_RE.test(query) ? countInSpan(span, channel, user, query, remote) : buildSpanRecall(span, channel, user, query, remote)
+  }
 
   const countWin = COUNT_INTENT_RE.test(query) ? countWindow(query) : null
   if (countWin) {
@@ -383,17 +482,20 @@ export function buildChatRecall(query: string, channel: string, asker?: string, 
     // all-time only: the remote profile has no windowed total. never lower the local count.
     // windowed: heatsync's whole days before local's edge + local after it (no overlap)
     const totalMsgs = countWin.sinceExpr === null ? Math.max(local, remote?.profiles?.get(user)?.messages ?? 0) : local + (remote?.userCount ?? 0)
-    const wordMatch = countWord(query)
-    let statsLine = `${user} stats (${countWin.label.replace(/'s?$/, '')}): ${totalMsgs} total messages`
-    if (wordMatch) {
-      const searchWord = wordMatch[1].trim()
+    const searchWord = countWord(query)
+    // what the number covers: without heatsync's share it is this bot's own days and nothing more
+    const windowDays = countWin.sinceExpr === null ? Infinity : Number(countWin.sinceExpr.match(/-(\d+) days/)?.[1] ?? 0)
+    const older = windowDays > db.RETENTION_DAYS.chat
+    const short = older && (searchWord ? remote?.wordCount === undefined : countWin.sinceExpr === null ? !remote?.profiles?.get(user) : remote?.userCount === undefined)
+    let statsLine = `${user} stats (${short ? `ONLY the last ${db.RETENTION_DAYS.chat} days, older logs couldn't be read: say that` : countWin.label.replace(/'s?$/, '')}, counted by code — state these numbers, never others): ${totalMsgs} total messages`
+    if (searchWord) {
       // remote term-count covers only the span before the oldest local row, so no overlap
-      const wordCount = db.countUserWordUsage(user, channel, searchWord, countWin.sinceExpr) + (remote?.wordCount ?? 0)
+      const wordCount = db.countUserWordUsage(user, channel, searchWord, countWin.sinceExpr) + (remote?.wordCount ?? 0) - askItself(query, searchWord, user, channel, asker)
       statsLine += `, "${searchWord}" appears in ${wordCount} messages`
     }
     const samples = db.getUserMessagesSince(user, channel, countWin.sinceExpr, 2000)
-    if (wordMatch && samples.length > 0) {
-      const searchLower = wordMatch[1].trim().toLowerCase()
+    if (searchWord && samples.length > 0) {
+      const searchLower = searchWord.toLowerCase()
       const matching = samples.filter((m) => m.toLowerCase().includes(searchLower)).slice(-5)
       if (matching.length > 0) {
         statsLine += `\nSample matches:\n${matching.map((m) => `> ${user}: ${m.replace(/\n/g, ' ').slice(0, 200)}`).join('\n')}`
@@ -403,6 +505,7 @@ export function buildChatRecall(query: string, channel: string, asker?: string, 
   }
 
   const wantsOldest = WANTS_OLDEST_RE.test(query)
+  const ask = query.toLowerCase().trim()
 
   const now = Date.now()
   const lines: string[] = []
@@ -413,10 +516,12 @@ export function buildChatRecall(query: string, channel: string, asker?: string, 
     const hits = mergeHistory(db.searchChatFTS(channel, ftsQuery, 8, user), remote?.userSearch)
     for (const h of hits) {
       seen.add(normText(h.message))
-      lines.push(`[${formatAge(h.created_at, now)}] ${h.username}: ${stripChatMessage(h.message)}`)
+      if (h.message.toLowerCase().includes(ask)) continue
+      lines.push(`[${stamp(h.created_at, now)}] ${h.username}: ${stripChatMessage(h.message).slice(0, 220)}`)
     }
   }
 
+  const found = lines.length
   if (lines.length < 5) {
     const detailed = wantsOldest
       ? mergeHistory(db.getUserMessagesOldest(user, channel, 10), remote?.userOldest, { oldestFirst: true })
@@ -424,12 +529,39 @@ export function buildChatRecall(query: string, channel: string, asker?: string, 
     for (const r of detailed) {
       if (lines.length >= 10) break
       if (seen.has(normText(r.message))) continue
-      lines.push(`[${formatAge(r.created_at, now)}] ${r.username}: ${stripChatMessage(r.message)}`)
+      if (r.message.toLowerCase().includes(ask)) continue
+      lines.push(`[${stamp(r.created_at, now)}] ${r.username}: ${stripChatMessage(r.message).slice(0, 220)}`)
     }
   }
 
-  if (lines.length === 0) return ''
-  let text = `Chat history (${user}):\n${lines.join('\n')}`
-  if (text.length > 1200) text = text.slice(0, 1200)
-  return text
+  const self = user === asker?.toLowerCase()
+  const last = self ? '' : lastTyped(user, channel, remote)
+  const miss = ftsQuery && !wantsOldest && !found ? ` no line of theirs mentions ${topicOf(query, user).slice(0, 5).join(', ') || 'that'}: never say they did.` : ''
+  const gap = remote?.unread ? ` older than ${db.RETENTION_DAYS.chat} days couldn't be read right now: if the answer isn't here, say that.` : ''
+  if (lines.length === 0) return hasIntent ? `Chat history (${user}): no matching line logged.${gap} say you can't find it; never invent one. ${last}`.trim() : ''
+  return clip(`Chat history (${user}):${last ? ` ${last}` : ''}${miss}${gap}\n${lines.join('\n')}`, 1200)
+}
+
+/** the ask being answered holds the word too ("how often did i say kekw"): it isn't one of the times */
+function askItself(query: string, word: string, user: string, channel: string, asker?: string): number {
+  if (user !== asker?.toLowerCase()) return 0
+  const last = db.getUserMessagesDetailed(user, channel, 1)[0]?.message.toLowerCase()
+  return last?.includes(query.toLowerCase().trim()) && last.includes(word.toLowerCase()) ? 1 : 0
+}
+
+function countInSpan(span: ChatSpan, channel: string, user: string, query: string, remote?: RemoteHistory | null): string {
+  const rows = db.getChatBetween(channel, rowTs(span.from), rowTs(span.to), 20_000, user)
+  const floor = db.getOldestChatTs(channel)
+  const covered = !!floor && rowTs(span.from) >= floor
+  const word = countWord(query)
+  if (!word) {
+    return covered
+      ? `${user} stats (${span.label}, counted by code — state this number, never another): ${rows.length} messages`
+      : `${user} stats (${span.label}): that far back can't be counted right now. say so; never guess a number.`
+  }
+  if (!covered && remote?.wordCount === undefined) return `${user} stats (${span.label}): that far back can't be counted right now. say so; never guess a number.`
+  const hits = rows.filter((r) => r.message.toLowerCase().includes(word.toLowerCase()))
+  const n = hits.length + (remote?.wordCount ?? 0)
+  const samples = hits.slice(-4).map((r) => `[${stamp(r.created_at, Date.now())}] ${r.username}: ${stripChatMessage(r.message).slice(0, 160)}`)
+  return `${user} stats (${span.label}, counted by code — state this number, never another): "${word}" is in ${n} message${n === 1 ? '' : 's'}${samples.length ? `\n${samples.join('\n')}` : ''}`
 }

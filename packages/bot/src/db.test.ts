@@ -66,7 +66,11 @@ describe('db', () => {
     db.logCommand({ user: 'alice' }, 'item', 'boom', 'Boomerang')
     db.logCommand({ user: 'alice' }, 'item', 'shield', 'Shield')
     db.flushWrites()
+    // twice is not a favourite yet
+    expect(db.getUserStats('alice')!.favorite_item).toBeNull()
 
+    db.logCommand({ user: 'alice' }, 'item', 'boom', 'Boomerang')
+    db.flushWrites()
     const stats = db.getUserStats('alice')
     expect(stats!.favorite_item).toBe('Boomerang')
   })
@@ -76,7 +80,7 @@ describe('db', () => {
     db.logCommand({ user: 'alice' }, 'ai', 'who won', 'fallback')
     db.logCommand({ user: 'alice' }, 'ai', 'hello', 'fallback')
     db.logCommand({ user: 'alice' }, 'miss', 'xyzfake', 'xyzfake')
-    db.logCommand({ user: 'alice' }, 'item', 'boom', 'Boomerang')
+    for (let i = 0; i < 3; i++) db.logCommand({ user: 'alice' }, 'item', 'boom', 'Boomerang')
     db.flushWrites()
 
     expect(db.getUserStats('alice')!.favorite_item).toBe('Boomerang')
@@ -87,10 +91,10 @@ describe('db', () => {
     for (let i = 0; i < 4; i++) db.logCommand({ user: 'dave' }, 'item', 'test', 'Test Subject Alpha')
     db.logCommand({ user: 'dave' }, 'item', ' Hello ', 'Hemlock')
     db.logCommand({ user: 'dave' }, 'item', 'b', 'Bubble Gum')
-    db.logCommand({ user: 'dave' }, 'item', 'test subject', 'Test Subject Alpha')
+    for (let i = 0; i < 3; i++) db.logCommand({ user: 'dave' }, 'item', 'test subject', 'Test Subject Alpha')
     db.flushWrites()
     expect(db.getUserTopItems('dave')).toEqual(['Test Subject Alpha'])
-    expect(db.getUserTopItems('dave', 5, 2)).toEqual([])
+    expect(db.getUserTopItems('dave', 5, 4)).toEqual([])
     expect(db.getUserStats('dave')!.favorite_item).toBe('Test Subject Alpha')
   })
 
@@ -98,8 +102,8 @@ describe('db', () => {
     for (let i = 0; i < 3; i++) db.logCommand({ user: 'carol' }, 'item', 'boom', 'Boomerang')
     db.logCommand({ user: 'carol' }, 'item', 'test subject', 'Test Subject Alpha')
     db.flushWrites()
-    expect(db.getUserTopItems('carol', 4)).toEqual(['Boomerang', 'Test Subject Alpha'])
-    expect(db.getUserTopItems('carol', 4, 3)).toEqual(['Boomerang'])
+    expect(db.getUserTopItems('carol', 4, 1)).toEqual(['Boomerang', 'Test Subject Alpha'])
+    expect(db.getUserTopItems('carol', 4)).toEqual(['Boomerang'])
   })
 
   it('channel leaderboard works', () => {
@@ -737,31 +741,31 @@ describe('db', () => {
       "To extract facts about a person, I'd need",
       'Since no facts about the user were stated',
     ]
-    for (const fact of garbage) db.insertUserFact('nullfactuser', fact)
-    db.insertUserFact('nullfactuser', 'favorite item is tour bus')
-    db.insertUserFact('nullfactuser', "doesn't play bazaar")
-    db.insertUserFact('nullfactuser', 'i got 30k gems')
+    for (const fact of garbage) db.insertUserFact('nullfactuser', fact, fact)
+    db.insertUserFact('nullfactuser', 'favorite item is tour bus', 'x')
+    db.insertUserFact('nullfactuser', "doesn't play bazaar", 'x')
+    db.insertUserFact('nullfactuser', 'i got 30k gems', 'x')
     db.flushWrites()
     expect(db.getUserFactCount('nullfactuser')).toBe(13)
 
     db.pruneNullFacts()
 
-    const remaining = db.getUserFacts('nullfactuser', 10)
+    const remaining = db.getUserNotes('nullfactuser', 10).map((n) => n.fact)
     expect(remaining.sort()).toEqual(['favorite item is tour bus', "doesn't play bazaar", 'i got 30k gems'].sort())
   })
 
   it('is idempotent — a second prune pass finds nothing left to delete', () => {
-    db.insertUserFact('nullfactuser2', 'No facts to extract.')
-    db.insertUserFact('nullfactuser2', 'mains vanessa')
+    db.insertUserFact('nullfactuser2', 'No facts to extract.', 'x')
+    db.insertUserFact('nullfactuser2', 'mains vanessa', 'x')
     db.flushWrites()
     db.pruneNullFacts()
     expect(() => db.pruneNullFacts()).not.toThrow()
-    expect(db.getUserFacts('nullfactuser2', 10)).toEqual(['mains vanessa'])
+    expect(db.getUserNotes('nullfactuser2', 10).map((n) => n.fact)).toEqual(['mains vanessa'])
   })
 
   it('prunes stale facts for a gone-quiet user, keeps an old fact for a still-active one', () => {
-    db.insertUserFact('staleuser', 'mains vanessa')
-    db.insertUserFact('activeuser', 'plays weapons')
+    db.insertUserFact('staleuser', 'mains vanessa', 'x')
+    db.insertUserFact('activeuser', 'plays weapons', 'x')
     db.flushWrites()
     db.getDb().run(`UPDATE user_facts SET created_at = datetime('now', '-200 days') WHERE username IN ('staleuser', 'activeuser')`)
     // activeuser asked something recently; staleuser has no ask at all
@@ -771,7 +775,7 @@ describe('db', () => {
     db.pruneStaleUserFacts(180)
 
     expect(db.getUserFacts('staleuser', 10)).toEqual([])
-    expect(db.getUserFacts('activeuser', 10)).toEqual(['plays weapons'])
+    expect(db.getUserNotes('activeuser', 10).map((n) => n.fact)).toEqual(['plays weapons'])
   })
 
   it('prunes memos for users unseen past the window, keeps recently-seen users', () => {
