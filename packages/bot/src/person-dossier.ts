@@ -2,6 +2,7 @@
 // trivia and for any game that needs true things about a real person (person-facts.ts). its
 // own module so both can read it without the trivia command's import graph.
 import * as db from './db'
+import { usableFacts } from './note-trust'
 import { findEmote } from './emotes'
 import { userStandingLine } from './ai-build-user'
 import { getChannelSnapshotLine } from './twitch-profile'
@@ -55,7 +56,7 @@ const PERSON_ITEM_MIN_LOOKUPS = 3
 export function buildPersonDossier(username: string, channel: string, remote?: RemoteHistory | null): string | null {
   const { msgs, recent, older } = chatSample(username, channel, remote)
   const sample = recent.slice(0, older.length ? RECENT_KEEP : 25)
-  const facts = db.getUserFacts(username, 6)
+  const facts = usableFacts(username, 6)
   if (facts.length === 0 && sample.length + older.length < 6) return null // too thin to be fair
 
   const lines: string[] = []

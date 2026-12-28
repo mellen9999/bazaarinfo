@@ -1,5 +1,10 @@
 // what a card ask is about, read out of chat phrasing. pure.
 export const PRICE_ASK_RE = /\b(?:prices?|worth|costs?|how much|value[sd]?|sell(?:s|ing)? for|go(?:es)? for|msrp)\b/i
+// "how much sleep is very good", "how much water should i drink": an amount, and no price word near it
+const AMOUNT_RE = /\bhow much\s+(?:\p{L}+\s+){1,3}(?:(?:is|are)\s+(?:(?:very|too|really|actually|considered)\s+)*(?:good|enough|healthy|unhealthy|bad|ok|okay|normal|ideal|needed|recommended|perfect|safe|much|left)\b|(?:do|does|should|can|must|could)\s+(?:i|you|u|we|people|someone|a person|humans?|adults?)\s+(?:need|get|drink|eat|sleep|take|have|do|use)\b)/iu
+const MONEY_RE = /\b(?:prices?|worth|costs?|value[sd]?|sell(?:s|ing)? for|go(?:es)? for|msrp|money|cash|gold|\$)\b/i
+/** the ask is about what something costs, not how much of it */
+export const isPriceAsk = (q: string): boolean => PRICE_ASK_RE.test(q) && !(AMOUNT_RE.test(q) && !MONEY_RE.test(q))
 /** which set, which number, which rarity: the facts a card is asked for besides its price */
 export const FACT_ASK_RE = /\b(?:what|which|whats)\s+(?:mtg\s+|magic\s+)?(?:sets?|expansions?)\b|\bcollector'?s?\s*(?:number|num|no)\b|\bcard\s+number\b|\b(?:re)?print(?:ed|ings?|s)\b|\brarity\b|\bmana\s+(?:cost|value)\b/i
 /** asks whose answer needs the full list of sets the card is in */

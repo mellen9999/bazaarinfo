@@ -2,7 +2,7 @@ import { cleanLine } from './ai-referent'
 import { isGameTerm, OTHER_GAME_RE } from './ai-query'
 import { log } from './log'
 import { MTG_RE } from './mtg-api'
-import { askText, PRICE_ASK_RE, trimEdges } from './mtg-ask'
+import { askText, isPriceAsk, trimEdges } from './mtg-ask'
 import { expandShort, isShortForm, pickTitle } from './steam-match'
 import { findCard } from './store'
 
@@ -33,16 +33,16 @@ const EDITION = /\s+(?:(?:the|with)\s+)?((?:(?:complete|deluxe|ultimate|goty|gam
 
 /** the ask is about Steam by name ("on steam", "steam price"). "steam vents" is a Magic card */
 export const isSteamAsk = (q: string): boolean => q.search(PLACE) >= 0 && !MTG_RE.test(q)
-const isPriceAsk = (q: string): boolean => PRICE_ASK_RE.test(q) || q.search(SALE) >= 0
+const asksPrice = (q: string): boolean => isPriceAsk(q) || q.search(SALE) >= 0
 
 type Target = { readings: { text: string; edition?: string }[]; loose: boolean; loud: boolean }
 
 /** what to look up, best reading first; null when this is not an ask about what a game costs */
 export function steamTarget(query: string, lines: string[] = []): Target | null {
   const loud = isSteamAsk(query)
-  if (!isPriceAsk(query)) return null
+  if (!asksPrice(query)) return null
   // "free" alone is a game's price only next to a game's name ("is poe2 free", not "are you free")
-  if (!loud && !PRICE_ASK_RE.test(query) && !/\bon sale\b|\bdiscount/i.test(query) && !(/\b(?:free|f2p)\b/i.test(query) && OTHER_GAME_RE.test(query))) return null
+  if (!loud && !isPriceAsk(query) && !/\bon sale\b|\bdiscount/i.test(query) && !(/\b(?:free|f2p)\b/i.test(query) && OTHER_GAME_RE.test(query))) return null
   const base = askText(query.replace(PLACE, ' ')).replace(SALE, ' ').replace(/\s+/g, ' ').trim()
   const raw = base.replace(/^(?:(?:so|hey|yo|is|are|does|do|did|was|whats?|what's|the|still|there)\s+)+(?=\S)/i, '')
   const out: Target['readings'] = []

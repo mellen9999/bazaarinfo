@@ -17,7 +17,7 @@ type Opts = { botName: string; isEmote?: (w: string) => boolean; now?: number }
 /** a chat line as plain words: no tags that pass for authority, no urls, no emotes, one line */
 export function cleanLine(text: string, isEmote: (w: string) => boolean = () => false): string {
   return text
-    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/[\p{Cc}\p{Cf}\u{E0000}-\u{E0FFF}]/gu, ' ')
     .replace(/\[(?:MOD|USER|CHAT VIBES|SYSTEM)\]/gi, '')
     .replace(/https?:\/\/\S+/gi, '')
     .split(/\s+/)
@@ -36,6 +36,14 @@ export function referentLines(query: string, entries: ChatEntry[], opts: Opts): 
   if (!(REFERENT_RE.test(q) || CLAIM_RE.test(q)) || q.split(/\s+/).length > MAX_WORDS) return []
   const bot = opts.botName.toLowerCase()
   const now = opts.now ?? Date.now()
+  // "fact check" is about the newest claim, whoever made it: the bot's own reply and what was typed
+  // after "!b" count. with nothing to point at the model checked a claim nobody had made
+  if (CLAIM_RE.test(q)) {
+    const claims = entries.filter((e) => !e.kind && now - e.ts <= MAX_AGE_MS)
+      .map((e) => cleanLine(e.text.replace(/^\s*!\w+\s*/, ''), opts.isEmote))
+      .filter((l) => l.split(/\s+/).length >= 3 && !CLAIM_RE.test(l) && l !== q)
+    return claims.slice(-MAX_LINES)
+  }
   const live = entries.filter((e) => !e.kind && !e.text.trim().startsWith('!') && now - e.ts <= MAX_AGE_MS)
   if (live.slice(-2).some((e) => e.user.toLowerCase() === bot)) return []
   const out: string[] = []

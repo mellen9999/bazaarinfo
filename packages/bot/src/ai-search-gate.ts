@@ -232,11 +232,17 @@ const DEFINE_RE = /^\s*(?:(?:so|and|ok|hey|yo|wait|bro)\s+)?(?:what(?:'?s|\s+is|
 const GAME_FACT_RE = /^\s*(?:(?:so|and|ok|hey|yo|wait|bro)\s+)?(?:(?:do|can)\s+(?:you|u)\s+(?:know|have|tell)\b|(?:does|do|is|are|can|has|did|what(?:'?s)?|which|how|where|when|who)\b(?!.*\b(?:you|u|your|ur|he|him|she|her)\b))/i
 const ABOUT_US_RE = /\b(?:my|me|i|we|us|our|your|ur|you|u|yourself|it|its|that|this|these|those|they|them|he|she|his|him|her|up|good|called|name|favou?rite|here)\b/i
 
+// "what was the lore of that shiggy gang i mentioned", "what does X mean": the word is chat's, and a
+// meaning made up for it reads as true. kept off our own people and the bot
+const MEANING_RE = /\b(?:lore|meaning|origin|backstory)\s+(?:of|behind|on|for)\s+\S|\bwhat (?:does|do|did)\s+\S.{0,40}\s(?:mean|stand for)\b/i
+const MEANS_BOT_RE = /\b(?:your|ur|you|u|yourself|chat|this bot|my name)\b|\bwhat (?:does|do|did) (?:it|that|this|he|she|they|i)\b/i
+export const isMeaningAsk = (query: string): boolean => MEANING_RE.test(query) && !MEANS_BOT_RE.test(query)
+
 export const isDefineAsk = (query: string): boolean => DEFINE_RE.test(query) && !ABOUT_US_RE.test(query)
 /** an offered search the model may not skip: a moving fact, a name to explain, a fact or a pick in another game */
 export function forcedOffer(query: string, liveOther = false): boolean {
   if (CURRENT_FACT_RE.test(query)) return true
-  if (isDefineAsk(query)) return true
+  if (isDefineAsk(query) || isMeaningAsk(query)) return true
   const other = OTHER_GAME_RE.test(query)
   return ((other || liveOther) && META_ASK_RE.test(query)) || (other && GAME_FACT_RE.test(query))
 }

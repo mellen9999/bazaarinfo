@@ -10,6 +10,7 @@ import { maybeFetchTwitchInfo } from './ai-background'
 import { findReferencedUser } from './ai-query'
 import { effectiveTone } from './tone'
 import { contentBigrams } from './ai-verify'
+import { usableFacts, usableMemo } from './note-trust'
 
 // --- user context builder ---
 
@@ -170,11 +171,11 @@ export function buildUserContext(user: string, channel: string, skipAsks = false
   let memoLine = ''
   if (!suppressMemo) {
     try {
-      const memo = db.getUserMemo(user)
+      const memo = usableMemo(user, channel)
       // same rule as the facts below: a clause the channel just heard back is a tic in waiting
       // ("one for every time you've said 'whos stupid?'"), so it sits out until it ages off
       if (memo) {
-        const kept = SELF_REF_RE.test(query) ? memo.memo : unechoedMemo(memo.memo, channel)
+        const kept = SELF_REF_RE.test(query) ? memo : unechoedMemo(memo, channel)
         if (kept) memoLine = `Memory: ${kept}`
       }
     } catch {}
@@ -203,7 +204,7 @@ export function buildUserContext(user: string, channel: string, skipAsks = false
   // already heard back recently so the bot doesn't restate the same fact every message.
   let factsLine = ''
   try {
-    const facts = db.getUserFacts(user, SELF_REF_RE.test(query) ? 5 : 3)
+    const facts = usableFacts(user, SELF_REF_RE.test(query) ? 5 : 3)
     if (facts.length > 0) {
       const kept = SELF_REF_RE.test(query) ? facts : facts.filter((f) => !isFactEchoed(f, channel))
       if (kept.length > 0) factsLine = `Facts: ${kept.join(', ')}`

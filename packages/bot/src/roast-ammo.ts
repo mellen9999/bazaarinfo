@@ -4,6 +4,7 @@
 // channel (plus memo/facts the bot already keeps), never invented, and '' outside unhinged:
 // normal tone never turns history into material.
 import * as db from './db'
+import { usableFacts, usableMemo } from './note-trust'
 import { findReferencedUser } from './ai-query'
 import { getEmotesForChannel } from './emotes'
 import { effectiveTone } from './tone'
@@ -107,9 +108,9 @@ function dossier(user: string, channel: string, withMemo: boolean): string {
   } catch {}
   if (withMemo) {
     try {
-      const memo = db.getUserMemo(user)?.memo
+      const memo = usableMemo(user, channel)
       if (memo) parts.push(`memo: ${memo.slice(0, 160)}`)
-      const facts = db.getUserFacts(user, 3)
+      const facts = usableFacts(user, 3)
       if (facts.length) parts.push(`facts: ${facts.join(', ')}`)
     } catch {}
   }

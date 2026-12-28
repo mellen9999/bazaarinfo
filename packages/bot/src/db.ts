@@ -244,11 +244,11 @@ function prepareStatements() {
        WHERE ask_fts MATCH ? AND aq.channel = ? AND aq.disputed = 0
        ORDER BY bm25(ask_fts), aq.created_at DESC LIMIT ?`,
     ),
-    selectMemo: db.prepare('SELECT memo, ask_count_at FROM user_memos WHERE username = ? AND grounded = 1'),
+    selectMemo: db.prepare('SELECT memo, ask_count_at, grounded FROM user_memos WHERE username = ? AND grounded >= 1'),
     upsertMemo: db.prepare(
       `INSERT INTO user_memos (username, memo, ask_count_at, updated_at, grounded)
-       VALUES (?, ?, ?, datetime('now'), 1)
-       ON CONFLICT(username) DO UPDATE SET memo = excluded.memo, ask_count_at = excluded.ask_count_at, updated_at = datetime('now'), grounded = 1`,
+       VALUES (?, ?, ?, datetime('now'), ${MEMO_PROVEN})
+       ON CONFLICT(username) DO UPDATE SET memo = excluded.memo, ask_count_at = excluded.ask_count_at, updated_at = datetime('now'), grounded = ${MEMO_PROVEN}`,
     ),
     recentAsksForMemo: db.prepare(
       `SELECT aq.query, aq.response FROM ask_queries aq
@@ -1153,6 +1153,9 @@ export function getStreamSessions(channel: string, sinceMs = 0): { startedAt: nu
 
 // shirt looks — every look at the cam is a row (shirt.ts). the outfit, its changes and the
 // per-broadcast colour are all DERIVED from these rows at read time; nothing here decides.
+/** user_memos.grounded for a memo held to the current proof rule; 1 = the older, looser one */
+export const MEMO_PROVEN = 2
+
 export interface ShirtLook {
   startedAt: number
   capturedAt: number
@@ -2008,7 +2011,7 @@ export function searchAskFTS(channel: string, ftsQuery: string, limit = 5): AskF
 
 // --- user memo helpers ---
 
-export interface MemoRow { memo: string; ask_count_at: number }
+export interface MemoRow { memo: string; ask_count_at: number; grounded: number }
 
 export function getUserMemo(username: string): MemoRow | null {
   const row = stmts.selectMemo.get(username.toLowerCase()) as MemoRow | null
@@ -2072,12 +2075,30 @@ export function getUserNotes(username: string, limit = 10): UserNote[] {
   return stmts.getUserFacts.all(username.toLowerCase(), limit) as UserNote[]
 }
 
-/** notes with their proof attached: the day and the words they were said in */
-export function getUserFacts(username: string, limit = 10): string[] {
-  return getUserNotes(username, limit).map((n) => {
-    const line = n.source.replace(/\s+/g, ' ').replace(/"/g, "'")
-    return `${n.fact} (said ${n.created_at.slice(0, 10)}: "${line.length > 60 ? line.slice(0, 60) + '…' : line}")`
-  })
+/** a note with its proof attached: the day and the words it was said in */
+export function noteText(n: UserNote): string {
+  const line = n.source.replace(/\s+/g, ' ').replace(/"/g, "'")
+  return `${n.fact} (said ${n.created_at.slice(0, 10)}: "${line.length > 60 ? line.slice(0, 60) + '…' : line}")`
+}
+/** raw rows; what a reply may use comes from note-trust.ts */
+export const getUserFacts = (username: string, limit = 10): string[] => getUserNotes(username, limit).map(noteText)
+
+/** every note on a chatter, also the ones never read back */
+export function getAllNotes(username: string): { fact: string; created_at: string }[] {
+  return db.query('SELECT fact, created_at FROM user_facts WHERE LOWER(username) = ?').all(username.toLowerCase()) as { fact: string; created_at: string }[]
+}
+/** changes when a note is added or struck, so nothing cached outlives a denial */
+export function getNoteStamp(username: string): string {
+  const r = db.query('SELECT COUNT(*) AS n, COALESCE(SUM(denied), 0) AS d FROM user_facts WHERE LOWER(username) = ?').get(username.toLowerCase()) as { n: number; d: number }
+  return `${r.n}.${r.d}`
+}
+
+export interface AskLine { query: string; created_at: string }
+/** what a chatter typed to the bot, newest first */
+export function getAskLines(username: string, limit = 2000): AskLine[] {
+  const user = stmts.selectUser.get(username.toLowerCase()) as { id: number } | null
+  if (!user) return []
+  return db.query('SELECT query, created_at FROM ask_queries WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?').all(user.id, limit) as AskLine[]
 }
 
 /** the chatter says these notes are wrong: never read back again. rows stay as the record of the denial */

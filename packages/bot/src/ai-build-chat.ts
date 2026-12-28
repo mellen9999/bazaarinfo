@@ -1,6 +1,7 @@
 // chat-context block: per-chatter one-liners, the sanitizer that strips fake section
 // headers from raw chat text, and the recent-chat renderer + its section-count summary.
 import * as db from './db'
+import { usableFacts, usableMemo } from './note-trust'
 import type { ChatEntry } from './chatbuf'
 import { getUserProfile } from './style'
 import { SECTION_HEADERS } from './ai-sanitize'
@@ -63,8 +64,8 @@ export function buildChattersContext(chatEntries: ChatEntry[], asker: string, ch
     } catch {}
 
     try {
-      const memo = db.getUserMemo(user)
-      if (memo) parts.push(memo.memo)
+      const memo = usableMemo(user, channel)
+      if (memo) parts.push(memo)
     } catch {}
 
     if (parts.length <= 1) {
@@ -84,7 +85,7 @@ export function buildChattersContext(chatEntries: ChatEntry[], asker: string, ch
 
     if (parts.length === 0) {
       try {
-        const facts = db.getUserFacts(user, 2)
+        const facts = usableFacts(user, 2)
         if (facts.length > 0) parts.push(facts.join(', '))
       } catch {}
     }

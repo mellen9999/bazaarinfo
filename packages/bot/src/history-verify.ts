@@ -27,6 +27,9 @@ const SPAN = new RegExp(String.raw`\b(${NUM})\s+(min|minute|hour|hr|day|week|mon
 const AGO = new RegExp(String.raw`${SPAN.source}\s+(?:ago|back|earlier)\b`, 'i')
 const TIMES = new RegExp(String.raw`\b(${NUM})\s+(?:\w+\s+)?times\b|\b(twice|thrice)\b|\b(\d+)(?:st|nd|rd|th) time\b|\b(second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) time\b`, 'i')
 const ORDINALS = ['', '', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth']
+// a quote pinned on someone without a "said": `your "sore throat"`, `past "peak split era" and you're
+// still fine with it`, `"whos stupid", your line`. any other quote is a title or a turn of phrase
+const PINNED = /(?:\b(your|[a-z0-9_]{3,25}'s)\s+(?:own\s+|whole\s+|old\s+|famous\s+)?["“]([^"”]{4,120})["”])|["“]([^"”]{4,120})["”](?=\s*(?:,|-|—)?\s*(?:(?:and|but|yet)\s+(?:you(?:'?re|'?ve| are| were| have| still)\b)|(?:that'?s |is |was )?your (?:line|words|quote)\b))/gi
 const EVERY_TIME = /\bevery time (?:you|\w+)(?:'ve| have|'s| has)? (?:say|said|ask|asked|type|typed|mention|mentioned)s?\b/i
 const ABSENT = /\b(?:gone|absent|missing|away|vanished|disappeared|hiding|(?:hasn'?t|haven'?t) (?:been|typed|chatted|shown|said|posted)|last (?:seen|typed|chatted|showed|posted|spoke|message))\b/i
 const NO_LOGS = /\b(?:(?:there(?:'s| is| are)|i(?:'ve| have)?(?: got)?|we(?:'ve| have)?(?: got)?|got|have) (?:no|zero)|no|(?:don'?t|do not|doesn'?t) (?:actually |really )?(?:have|keep|store|save|log)|(?:can'?t|cannot|can not) (?:actually |really )?(?:see|access|read|check|open|pull up|look at)|(?:don'?t|do not) have access to)\s+(?:any |the |your |a |per-?user |literal |actual |individual |personal |past |old |full |chat |user )*(?:logs?|chat ?history|message history|chat records?)\b(?! (?:for|from|of|on) )/i
@@ -79,10 +82,16 @@ export function verifyHistory(c: HistoryCheck): { text: string; faults: string[]
     const seen = spoken.has(n) || /[\d_]/.test(n) || new RegExp(`\\b${n}\\b`, 'i').test(c.query)
     return seen && chatted(n) ? n : null
   }
+  // what they typed to the bot is kept longer than chat is, so an old line of theirs still counts
+  const asks = new Map<string, string[]>()
+  const asked = (who: string): string[] => {
+    if (!asks.has(who)) asks.set(who, db.getAskLines(who).map((a) => a.query))
+    return asks.get(who)!
+  }
   const lines = (who: string, words: string[]): string[] => {
     const fts = words.slice(0, 10).map((w) => `"${w.replace(/"/g, '')}"*`).join(' OR ')
     const stored = fts ? db.searchChatFTS(c.channel, fts, 40, who).map((r) => r.message) : []
-    return [...(spoken.get(who) ?? []), ...stored, ...loose]
+    return [...(spoken.get(who) ?? []), ...stored, ...asked(who), ...loose]
   }
 
   // what's wrong with one stretch of the reply, or null
@@ -112,6 +121,14 @@ export function verifyHistory(c: HistoryCheck): { text: string; faults: string[]
       const ago = AGO.exec(s)
       if (ago && !aged(num(ago[1]) * UNITS[ago[2].toLowerCase()], who, words)) return `no line from ${who} is ${ago[0]}`
       if (/keep|kept|always/.test(adverbs) && words.length >= 2 && support < 2) return `${who} did that once at most`
+    }
+    for (const m of s.matchAll(PINNED)) {
+      const quote = m[2] ?? m[3]
+      const who = m[1] && !/^your$/i.test(m[1]) ? person(m[1].slice(0, -2)) : asker
+      const want = plain(quote)
+      if (!who || want.length < 2) continue
+      const near = (l: string) => { const have = new Set(plain(l)); return want.filter((w) => have.has(w)).length / want.length >= 0.8 }
+      if (!lines(who, pointWords(quote)).some(near)) return `"${quote}" isn't in ${who}'s lines`
     }
     if (EVERY_TIME.test(s)) {
       const words = pointWords(s.slice(EVERY_TIME.exec(s)!.index).replace(EVERY_TIME, ' '))

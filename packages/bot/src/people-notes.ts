@@ -66,8 +66,64 @@ export function memoClauses(memo: string): string[] {
   return out.map((c) => c.trim().replace(/^and\s+/i, '').replace(/[.\s]+$/, '')).filter(Boolean)
 }
 
-/** the memo with every clause the chatter's own lines don't back, or that they have denied, cut out */
-export function groundMemo(memo: string, lines: string[], denied: string[] = []): string {
-  const have = [...new Set(lines.flatMap(pointWords))]
-  return memoClauses(memo).filter((c) => overlap(c, have) >= 0.5 && !denied.some((d) => overlap(d, c) >= 0.5)).join(', ')
+// a clause the model ran together: `repeats "a" and says "b"` is two claims
+const NEXT_CLAIM = /\s+and\s+(?=(?:says?|repeats?|jokes?|asks?|plays?|mains?|likes?|calls?|hates?|writes?|talks?)\b)/i
+// how someone feels today is not who they are: it goes stale in days, and it is theirs to bring up
+const PASSING = /\b(?:sore|sick|ill|fever|flu|headache|migraines?|hurts?|sleepy|tired|exhausted|hungry|thirsty|drunk|hungover|sad|depress\w*|lonely|empty|bored|stressed|anxious|life difficult|right now|currently|today|tonight|waiting (?:for|on))\b/i
+export const isPassing = (note: string): boolean => PASSING.test(note)
+/** a move in a dice bit ("i chug a beer at the dragon. roll"), not a thing about the person */
+export const isGameMove = (line: string): boolean => /\broll\s*[.!?]*$|\broll (?:a |the |for )?(?:d\d+|dice|initiative|damage)\b/i.test(line)
+
+const EMOTE_TALK = /\b(?:emotes?|spams?|spamming|posts?|types?|reacts?|uses?)\b/i
+/** an emote by its exact name that can't be mistaken for a word: "SmadgenotL", "KEKW", never "Bazaar" */
+const emoteShaped = (w: string, isEmote: (w: string) => boolean) => /[a-z][A-Z]|^[A-Z]{4,}\d*$/.test(w) && isEmote(w)
+const bareWord = (w: string) => w.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, '')
+/** a typed line without emotes or invisible characters: "mad at the movie SmadgenotL" has no title in it */
+export const withoutEmotes = (line: string, isEmote: (w: string) => boolean): string =>
+  line.replace(/[\p{Cc}\p{Cf}\u{E0000}-\u{E0FFF}]/gu, ' ').split(/\s+/).filter((w) => w && !emoteShaped(bareWord(w), isEmote)).join(' ')
+/** the note took an emote for a name or a title. a note about using the emote is fine */
+export const emoteAsWord = (note: string, isEmote: (w: string) => boolean): boolean =>
+  !EMOTE_TALK.test(note) && note.split(/\s+/).some((w) => emoteShaped(bareWord(w), isEmote))
+
+/** lines that say the same thing count once; the "!b" in front of an ask is not part of it */
+export function distinctLines(lines: string[]): string[] {
+  const seen = new Map<string, string>()
+  for (const l of lines) {
+    const k = l.replace(/^\s*!\w+\s*/, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    if (k && !seen.has(k)) seen.set(k, k)
+  }
+  return [...seen.values()]
+}
+
+const HABIT_CLAUSE = /["“]|\b(?:repeats?|jokes?|says?|running|mentions?|brings? up|talks?)\b/i
+
+export interface MemoProof { recent: string[]; all: string[]; denied?: string[]; objections?: string[]; isEmote?: (w: string) => boolean }
+
+/** is this memo clause something they do? twice in their own lines, or at least in a recent one for a plain topic */
+function shown(clause: string, recent: string[][], all: { text: string; words: string[] }[]): boolean {
+  for (const m of clause.matchAll(/["“]([^"”]{2,100})["”]/g)) {
+    const phrase = distinctLines([m[1]])[0]
+    if (phrase && all.filter((l) => ` ${l.text} `.includes(` ${phrase} `)).length < 2) return false
+  }
+  const points = pointWords(clause)
+  if (!points.length) return false
+  const habit = HABIT_CLAUSE.test(clause) || HABIT.test(clause)
+  const ok = points.filter((p) => all.filter((l) => l.words.some((w) => same(p, w))).length >= 2 || (!habit && recent.some((l) => l.some((w) => same(p, w)))))
+  return ok.length / points.length >= 0.5
+}
+
+/** the memo without passing moods, emotes read as words, and anything they objected to. safe on any memo */
+export function cleanMemo(memo: string, p: Pick<MemoProof, 'denied' | 'objections' | 'isEmote'>): string[] {
+  return memoClauses(memo).flatMap((c) => c.split(NEXT_CLAIM)).map((c) => c.trim().replace(/[.,\s]+$/, '').replace(/,(["”])$/, '$1')).filter((c) => c
+    && !isPassing(c)
+    && !(p.isEmote && emoteAsWord(c, p.isEmote))
+    && !(p.denied ?? []).some((d) => overlap(d, c) >= 0.5)
+    && !(p.objections ?? []).some((o) => overlap(c, o) >= 0.5))
+}
+
+/** the memo with every clause cut that their own lines don't show */
+export function groundMemo(memo: string, p: MemoProof): string {
+  const all = distinctLines([...p.recent, ...p.all]).map((text) => ({ text, words: pointWords(text) }))
+  const recent = distinctLines(p.recent).map(pointWords)
+  return cleanMemo(memo, p).filter((c) => shown(c, recent, all)).join(', ')
 }

@@ -1,7 +1,7 @@
 import { cleanLine } from './ai-referent'
 import { log } from './log'
 import { ensureSets, fetchCard, fetchPrintings, knownSets, MTG_RE, namesOtherGame, type Budget, type MtgCard, type MtgPrinting } from './mtg-api'
-import { askText, FACT_ASK_RE, POINTS_RE, PRICE_ASK_RE, SETS_ASK_RE, trimEdges } from './mtg-ask'
+import { askText, FACT_ASK_RE, POINTS_RE, isPriceAsk, SETS_ASK_RE, trimEdges } from './mtg-ask'
 import { distance, norm, splitSets, type SetSplit } from './mtg-sets'
 import { findCard } from './store'
 
@@ -111,7 +111,7 @@ type Target = { texts: string[]; strict: boolean; known?: { name: string; code: 
 
 /** what to look up for this ask; [] when it is not a card ask. pure but for the remembered card */
 export function mtgTargets(query: string, lines: string[], who?: Who): { targets: Target[]; setOnly: boolean; loud: boolean } {
-  const price = PRICE_ASK_RE.test(query)
+  const price = isPriceAsk(query)
   const fact = FACT_ASK_RE.test(query)
   const magic = MTG_RE.test(query)
   const setOnly = namesOtherGame(query) // "final fantasy" is a game and a set: only the set reading counts
@@ -206,7 +206,7 @@ async function lookup(targets: Target[], b: Budget, opts: { setOnly: boolean; se
 /** one call for ai.ts: an empty lookup when the ask is not about a card */
 export async function prefetchMtg(query: string, lines: string[], who?: Who, f: typeof fetch = fetch): Promise<MtgLookup> {
   const empty: MtgLookup = { section: '', result: null }
-  if (!mtgTargets(query, lines, who).targets.length && !PRICE_ASK_RE.test(query) && !FACT_ASK_RE.test(query)) return empty
+  if (!mtgTargets(query, lines, who).targets.length && !isPriceAsk(query) && !FACT_ASK_RE.test(query)) return empty
   const b: Budget = { f, signal: AbortSignal.timeout(TIMEOUT_MS), until: Date.now() + TIMEOUT_MS, left: MAX_REQUESTS }
   const setsLoaded = await ensureSets(b)
   const { targets, setOnly, loud } = mtgTargets(query, lines, who)
@@ -220,5 +220,5 @@ export async function prefetchMtg(query: string, lines: string[], who?: Who, f: 
     last.set(who.channel, { name: h.name, code: h.code, user: who.user.toLowerCase(), at: Date.now() })
     if (last.size > 200) last.delete(last.keys().next().value!)
   }
-  return { section: mtgSection(result, PRICE_ASK_RE.test(query) && !FACT_ASK_RE.test(query)), result }
+  return { section: mtgSection(result, isPriceAsk(query) && !FACT_ASK_RE.test(query)), result }
 }

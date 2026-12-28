@@ -10,11 +10,10 @@ import { memoClauses, overlap, pointWords } from './people-notes'
 import type { HistoryNeed, RemoteHistory } from './hslogs-context'
 import { mergeHistory } from './hslogs-context'
 import { log } from './log'
+import { SELF_RE } from './objection'
 
 const RECENT_MS = 10 * 60_000
 
-// about themselves: they know what they said, the bot only has notes
-const SELF_RE = /\b(?:i (?:have |'?ve )?(?:never|didn'?t|did not|haven'?t|have not)(?: even| ever| actually| once)? (?:say|said|ask(?:ed)?|mention(?:ed)?|typed?|write|wrote|written|call(?:ed)?|tell|told|(?:do|did|done) (?:that|this|it|any of))\b|(?:that'?s|thats|it'?s|its) (?:not (?:me|my name|what i (?:said|asked|meant|typed|wrote))|a lie\b)|not what i (?:said|asked|meant|typed|wrote)|i (?:don'?t|do not) (?:remember|recall) (?:saying|asking|typing|telling|that)|(?:don'?t|do not|stop|quit) call(?:ing)? me\b|stop (?:putting words|making (?:things|stuff|shit) up about me|saying i\b)|words in my mouth|misquot|you(?:'?re| are)? (?:lying|a liar)|ur (?:lying|a liar))/i
 // "show me": the claim may be right, so nothing is struck off, but it has to be shown
 const PROOF_RE = /\b(?:(?:literal|actual|exact) (?:chat )?(?:logs?|lines?|quotes?|messages?)|(?:show|give|got|have|where'?s|wheres|where is|post|link)(?: me| us)?(?: the| your| some| a| any)? (?:proof|receipts?|evidence|logs?)|check (?:the |your |my )?(?:chat )?logs?|prove it|who (?:says?|said) (?:that )?i\b|when did i (?:ever )?(?:say|ask|mention|type|call|tell|do)\b)/i
 

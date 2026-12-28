@@ -48,6 +48,25 @@ describe('what a chatter said', () => {
   })
 })
 
+describe('a quote pinned on someone', () => {
+  it('is cut when nobody typed it', () => {
+    expect(check(`born in 1996, so 30 right now - a decade past "peak pond era" and you're still fine with it.`, 'how old is that actor')!.text).toBe('born in 1996, so 30 right now')
+    expect(check('go aquatic for now, so is your "wizard hat phase"', 'build?')!.faults[0]).toContain('wizard hat phase')
+    expect(check('"purple capes forever" - your line', 'quote?')!.text).toBe(NOT_FOUND)
+  })
+  it('an old line typed to the bot is proof too', () => {
+    db.getOrCreateUser('pondkeeper')
+    db.logAsk({ user: 'pondkeeper', channel: CH }, 'whos the wettest?', 'you', 1, 1)
+    db.flushWrites()
+    expect(check(`"whos the wettest" - that's your line, i just borrowed it`, 'hm')).toBeNull()
+    expect(check('you said whos the wettest once', 'hm')).toBeNull()
+  })
+  it('stays when they did, and titles and turns of phrase are left alone', () => {
+    expect(check('fair, your "best aquatic build" is a classic', 'hi')).toBeNull()
+    for (const t of ['you want "Gimme Shelter" by the stones', '"digital suicide" if you\'re not feeling generous', 'the general\'s "enhanced immersion" pitch, probably', 'call it "plant-based plus regret"']) expect(check(t, 'hm')).toBeNull()
+  })
+})
+
 describe('how often', () => {
   it('a count nobody counted is cut', () => {
     expect(check("aquatic is fine. you've mentioned your sore throat 12 times.", 'hi')!.text).toBe('aquatic is fine.')

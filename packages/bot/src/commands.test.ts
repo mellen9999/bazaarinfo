@@ -110,6 +110,14 @@ mock.module('./db', () => ({
 }))
 
 // --- mock dnd ---
+mock.module('./note-trust', () => ({
+  usableFacts: mockGetUserFacts,
+  usableMemo: () => '',
+  usableNotes: () => [],
+  deniedFacts: () => [],
+  memoProof: () => ({ recent: [], all: [] }),
+  dropRefusedNames: () => null,
+}))
 mock.module('./dungeon', () => ({
   statusLine: mock(() => 'the Depths lie silent — type `descend` to begin.'),
   resetRun: mock(() => 'the Depths have been reset.'),

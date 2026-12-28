@@ -64,6 +64,7 @@ import { historyBudget, prefetchHistory, type RemoteHistory } from './hslogs-con
 import { hslogsEnabled } from './hslogs'
 import { settleDispute, disputeNeed, type Dispute } from './dispute'
 import { verifyHistory } from './history-verify'
+import { dropRefusedNames } from './note-trust'
 import { refreshBoardIfNeeded } from './board'
 import { refreshHsBoardIfNeeded } from './hs-board'
 import { isScheduleQuery } from './schedule'
@@ -1022,6 +1023,9 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
           log(`ai: history claim cut (${checked.faults.join(' / ')}): ${JSON.stringify(result.text)}`)
           result.text = checked.text
         }
+        // a nickname they told the bot to drop kept coming back out of its own old replies
+        const renamed = ctx.user ? dropRefusedNames(result.text, ctx.user, query) : null
+        if (renamed) { log('ai: refused nickname taken out'); result.text = renamed }
       }
       // punctuation-streak backstop. the SHAPE nudge in the context handles most of this for
       // free; this catches the times the model writes its fourth identical clause—clause in a

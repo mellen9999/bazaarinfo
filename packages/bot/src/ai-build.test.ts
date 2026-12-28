@@ -404,16 +404,16 @@ describe('buildUserContext — stored facts get restated sparingly, not every re
   })
 
   it('a memo clause the channel just heard back sits out; the rest stays', () => {
-    db.upsertUserMemo('memouser1', 'asks about rat mechanics; mentions a sore throat; repeats "whos stupid?"', 5)
+    db.upsertUserMemo('memouser1', 'asks about rat mechanics; collects sea shells; repeats "whos stupid?"', 5)
     db.flushWrites()
-    cacheExchange('someoneelse', 'q', 'sore throat again? drink some tea', 'memochannel1')
+    cacheExchange('someoneelse', 'q', 'sea shells again? check the beach', 'memochannel1')
     cacheExchange('someoneelse', 'q2', 'whos stupid? not you today', 'memochannel1')
     const out = buildUserContext('memouser1', 'memochannel1', false, false, 'what should memouser1 build next')
     expect(out).toContain('Memory: asks about rat mechanics')
-    expect(out).not.toContain('sore throat')
+    expect(out).not.toContain('sea shells')
     expect(out).not.toContain('whos stupid')
     // asking about themselves gets the whole memo back
-    expect(buildUserContext('memouser1', 'memochannel1', false, false, 'what do you know about me')).toContain('sore throat')
+    expect(buildUserContext('memouser1', 'memochannel1', false, false, 'what do you know about me')).toContain('sea shells')
   })
 
   it('first-msg flag leads the section and returns even with nothing else to say', () => {
