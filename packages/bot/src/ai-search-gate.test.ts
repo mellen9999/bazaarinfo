@@ -12,6 +12,16 @@ const verify = await import('./ai-verify')
 const plain = { hasGameData: false, isPasta: false, isCreative: false, isContinuation: false, isRememberReq: false, contextSections: [{ name: 'recentChat', len: 400 }, { name: 'chatters', len: 200 }, { name: 'liveBoard', len: 300 }, { name: 'gameNow', len: 500 }] }
 const eligible = (q: string, b: Partial<typeof plain> = {}) => gate.searchEligible(q, { ...plain, ...b }, 0, 0)
 
+describe('mustLookUp — a promo out in the world', () => {
+  const game = { ...plain, hasGameData: true, contextSections: [{ name: 'gameBlock', len: 419 }] }
+  it('is searched even when a word of it hit a bazaar card', () => {
+    for (const q of ['does mcdonalds have a spy x family promo going on in america?', 'does wendys have a new collab meal']) expect([q, gate.mustLookUp(q, game)]).toEqual([q, true])
+  })
+  it("is not when it is about the bazaar's own things", () => {
+    for (const q of ['does jules have good meals', 'does jules have a meal that burns']) expect([q, gate.mustLookUp(q, game)]).toEqual([q, false])
+  })
+})
+
 describe('search gate — which asks are offered the tool', () => {
   it('offers it on real knowledge asks chat actually typed', () => {
     for (const q of [

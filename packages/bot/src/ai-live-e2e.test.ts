@@ -67,7 +67,7 @@ beforeEach(() => { chatbuf.cleanupChannel(CH); resetSteamCache(); resetSubjects(
 afterAll(() => { globalThis.fetch = realFetch })
 
 describe('an answer that can change is searched, not remembered', () => {
-  it.each(['when does gta 6 come out', 'any news on clint eastwood', 'who is the current pope', 'whats the latest patch in deadlock', 'when does the next avengers movie come out'])('%s', async (q) => {
+  it.each(['when does gta 6 come out', 'any news on clint eastwood', 'who is the current pope', 'whats the latest patch in deadlock', 'when does the next avengers movie come out', 'does mcdonalds have a spy x family promo going on in america?', 'is the mcrib back at mcdonalds'])('%s', async (q) => {
     world(['found it: november 19'])
     expect(await say(q)).toBe('found it: november 19')
     expect(sent.map((s) => s.forced)).toEqual([true])

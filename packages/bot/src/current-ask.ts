@@ -5,6 +5,15 @@ import { ARITHMETIC_RE, EXCLAIM_RE, FACT_PHRASE_RE, OPINION_RE, QUESTION_RE } fr
 // 2026-12-24 "search first" was only advice, and in four days the model took it 16 times out of 55.
 const PRICE = /\b(?:prices?|worth|costs?|how much (?:is|are|does|do|for)|msrp|sell(?:s|ing)? for|go(?:es|ing)? for|on sale|discount(?:ed)?|in stock|exchange rate|free to play|f2p|(?:is|are) (?:\S+ ){0,5}(?<!\bfor )free)\b/i
 const EVENT = /\b(?:release(?:d|s| date)?|com(?:es?|ing) out|came out|out yet|launch(?:es|ed|ing)?|scores?|who won|who'?s winning|did .{2,40} win|news|headlines|standings|nominees?|nominated|announced|delayed|cancell?ed|shut(?:ting)? down|maintenance|servers? down|outage|premieres?|air(?:s|ing) (?:on|next)|tour dates?|election|trailer|who will win|what'?s new (?:with|in|on|about|for)|(?:happening|going on|up) with|is there (?:a |an |any )?new|any (?:word|updates?) (?:on|about)|any (?:new )?infos? on (?:the )?(?:next|new|upcoming))\b/i
+// a promo, a tie-in, a limited menu item: here for a few weeks, in some countries. live 2026-12-27
+// "does mcdonalds have a spy x family promo going on in america" was answered "can't confirm" unsearched
+const PROMO = new RegExp([
+  String.raw`\b(?:promos?|promotions?|promotional|coupons?|vouchers?|bogo|happy meals?|giveaways?|collabs?|collaborations?|tie[- ]?ins?|limited[- ]time|pop[- ]?up (?:shop|store|cafe)|black friday|cyber monday|twitch drops)\b`,
+  String.raw`\b(?:any|good|best|have|having|has|a|the) (?:\S+ ){0,3}(?:deals|sales?) (?:on|at|for|in|going|right now|rn|today)\b`,
+  String.raw`\b(?:on|off) the menu\b`,
+  String.raw`\b(?:does|do|did|is|are) (?!(?:you|u|he|she|they|we|i|it|that|this|anyone|anybody)\b)\S.{1,40}? (?:have|has|got|sell(?:ing)?|serv(?:e|ing)|carry(?:ing)?|offer(?:ing)?|giving (?:out|away)|give (?:out|away)|doing|do) .{0,50}\b(?:meals?|menu|merch|freebies?)\b`,
+  String.raw`\b(?:is|are) (?!(?:he|she|it|they|you|u|that|this|your|ur|my)\b)\S.{1,40} back (?:at|in stores|on the menu|for (?:a )?limited)\b`,
+].join('|'), 'i')
 const PATCH = /\b(?:patch(?:es|ed)?|hotfix|nerf(?:s|ed)?|buff(?:s|ed)?|update[sd]?|(?:latest|current|newest) version|meta|tier ?list|season|expansion|dlc|roadmap|promo codes?)\b/i
 const NOW = /\b(?:current(?:ly)?|right now|rn|today|tonight|tomorrow|yesterday|this (?:week|weekend|month|year|season)|last (?:night|week|month|game|match)|recent(?:ly)?|latest|newest|upcoming|nowadays|these days|at the moment|as of|so far|any ?more|still|yet|new .{1,30} (?:called|named)|how long has)\b/i
 const HOLDER = /\b(?:president|prime minister|ceo|chancellor|pope|king of|queen of|champions?|world record|record holder|richest|most (?:popular|played|watched|viewed|subscribed|streamed|expensive)|top (?:\d+|five|ten)|number one|how old is|how many (?:people|players|subs|subscribers|followers|viewers|employees|world cups|titles|championships|trophies|rings)|net worth|population|(?:is|are) .{2,40} (?:alive|dead|married|open|closed|down|available|banned|playable)|did .{2,40} (?:die|pass away|break up|divorce|retire)|(?:has|have) .{2,40} (?:died|released|launched|retired))\b/i
@@ -31,7 +40,7 @@ export function namesSomethingElse(query: string, known: (w: string) => boolean 
 }
 
 /** what makes an ask's answer go out of date; null when a memory answer is fine */
-export type CurrentKind = 'price' | 'event' | 'holder' | 'patch' | 'now' | 'when'
+export type CurrentKind = 'price' | 'event' | 'promo' | 'holder' | 'patch' | 'now' | 'when'
 
 export const isCurrentAsk = (query: string): boolean => currentKind(query) !== null
 
@@ -41,6 +50,7 @@ export function currentKind(query: string): CurrentKind | null {
   if (!(QUESTION_RE.test(q) || FACT_PHRASE_RE.test(q) || OPENER.test(q))) return null
   if (HYPOTHETICAL.test(q) || OPINION_RE.test(q) || HERE.test(q) || SELF.test(q)) return null
   if (EVENT.test(q)) return 'event'
+  if (PROMO.test(q)) return 'promo'
   if (/^\s*why\b/i.test(q)) return null // a reason, not a fact that moves
   if (PRICE.test(q)) return 'price'
   if (HOLDER.test(q)) return 'holder'
