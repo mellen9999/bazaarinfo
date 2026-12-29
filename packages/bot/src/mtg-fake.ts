@@ -7,7 +7,7 @@ export const SETS = [
   ['tmp', 'Tempest'], ['usg', "Urza's Saga"], ['exo', 'Exodus'], ['jud', 'Judgment'], ['mrd', 'Mirrodin'], ['mbs', 'Mirrodin Besieged'],
   ['dom', 'Dominaria'], ['dmr', 'Dominaria Remastered'], ['ema', 'Eternal Masters'], ['2xm', 'Double Masters'], ['mh1', 'Modern Horizons'],
   ['mh2', 'Modern Horizons 2'], ['neo', 'Kamigawa: Neon Dynasty'], ['fin', 'Final Fantasy'], ['ltr', 'The Lord of the Rings: Tales of Middle-earth'],
-  ['ths', 'Theros'], ['one', 'Phyrexia: All Will Be One'], ['stx', 'Strixhaven: School of Mages'],
+  ['ths', 'Theros'], ['one', 'Phyrexia: All Will Be One'], ['stx', 'Strixhaven: School of Mages'], ['trk', 'Star Trek'],
 ].map(([code, name]) => ({ code, name }))
 
 type Row = [name: string, set: string, number: string, rarity: string, released: string, usd: string | null, foil?: string | null]
@@ -23,6 +23,7 @@ const ROWS: Row[] = [
   ['Boseiju, Who Endures', 'neo', '266', 'rare', '2022-02-18', '30.00'], ['Cloud, Midgar Mercenary', 'fin', '10', 'mythic', '2025-06-13', '20.00'],
   ['Dark Ritual', 'ice', '120', 'common', '1995-06-03', '2.00'], ['Maze of Ith', 'drk', '114', 'uncommon', '1994-08-01', '30.50'],
   ['Opt', 'dom', '60', 'common', '2018-04-27', '0.10'], ['Counterspell', 'ice', '64', 'common', '1995-06-03', '1.90'],
+  ['Peace in Our Time', 'trk', '27', 'rare', '2026-11-13', '0.33', '0.72'],
 ]
 
 const card = ([name, set, number, rarity, released, usd, foil]: Row) => ({

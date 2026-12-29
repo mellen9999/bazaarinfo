@@ -15,7 +15,7 @@ export { initSummarizer, initLearner, maybeFetchTwitchInfo, maybeUpdateMemo, may
 
 import { sanitize, plainDashes, stripInputEcho, stripLeadingAskEcho, dedupeUserEmote, isModelRefusal, hasHallucinatedStats, ASK_COUNT_LEAK, COT_LEAK, SCOPE_DODGE, SOURCE_LIE, SCHEDULE_DENIAL, SETTINGS_TALK } from './ai-sanitize'
 import { findUngroundedStats, findHeroItemClaims, correctClockClaim, findWrongClockTimes, extractBoardLine, deniesBoardSight, findLiveTierClaims, isDashClause, monotonyStreak, hasFabricatedDataRef, findFalseDenials, fixatedPhrases } from './ai-verify'
-import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, searchTools, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, searchErrored, SEARCH_FAILED_HINT, NO_LOOKUP_RE, NO_LOOKUP_HINT, MAX_INFLIGHT_SEARCHES, mustHint, CANT_CHECK, CANT_CHECK_TODAY, mustLookUp, forcedOffer, isDefineAsk, NOT_SEARCHABLE_RE } from './ai-search-gate'
+import { searchEligible, isLiveOtherAsk, finalText, searchQuery, SEARCH_TALK, stripSearchTalk, searchTools, WEB_SEARCH_DAILY_CAP, SEARCH_TIMEOUT, SEARCH_MAX_TOKENS, searchHint, searchErrored, SEARCH_FAILED_HINT, NO_LOOKUP_RE, NO_LOOKUP_HINT, MAX_INFLIGHT_SEARCHES, mustHint, QUESTION_RE, CANT_CHECK, CANT_CHECK_TODAY, mustLookUp, forcedOffer, isDefineAsk, NOT_SEARCHABLE_RE } from './ai-search-gate'
 import { isCurrentAsk } from './current-ask'
 import { freeLookup } from './live-lookup'
 import { findLooseNumbers } from './live-verify'
@@ -40,6 +40,8 @@ import { referentLines } from './ai-referent'
 import { bareQuestion } from './bare-question'
 import { CLAIMED_SEARCH_RE, UNKNOWN_RE, PRIVATE_RE, defineHint, lookItUpHint, orderHint, searchOrder } from './search-order'
 import { prefetchMtg, forgetMtgCard, mtgSectionName } from './mtg-price'
+import { askTopic, isCardGame, offBazaar, OFF_BAZAAR_HINT, stillAnswers, withoutBazaar, type Topic } from './ask-topic'
+import { cleanLine } from './ai-referent'
 import { cardFallback, findCardFaults } from './mtg-verify'
 import { isSteamAsk, prefetchSteam, steamLine } from './steam-price'
 import { findSteamFaults } from './steam-verify'
@@ -196,11 +198,14 @@ export interface AiContext {
   displayQuery?: string
   // they say (or want proof that) the bot's last reply got a person wrong — set by doAiCall, see dispute.ts
   dispute?: Dispute | null
+  // the Bazaar, another game, or something else — set by doAiCall, see ask-topic.ts
+  topic?: Topic
 }
 
 export interface AiResult { text: string; mentions: string[] }
 
 const AI_MAX_QUERY_LEN = 200
+const CARD_TALK_MS = 10 * 60_000
 
 // --- main entry ---
 
@@ -441,11 +446,19 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
     (process.env.TWITCH_USERNAME ?? 'bazaarinfo').toLowerCase(), (w) => chatNames.has(w))
   // what the lookup gate judges: the chat question inside a bare "!b", never the wrapping we wrote
   const gateAsk = bareQuestion(query) ?? query
+  const onBazaar = /\bbazaar\b/i.test(getChannelGame(ctx.channel) ?? '') && isChannelLive(ctx.channel)
+  const topic = ctx.topic = askTopic(gateAsk || query, pointsAt, onBazaar)
+  // chat is on a card game (ripping packs, talking decks): "that card" is one of the names it just said,
+  // the asker's own lines before anyone else's
+  const said = chatRing.filter((e) => !e.kind && !e.text.trim().startsWith('!') && Date.now() - e.ts <= CARD_TALK_MS)
+  const cards = topic !== 'bazaar' && said.some((e) => isCardGame(e.text))
+    ? [...said.filter((e) => e.user.toLowerCase() !== ctx.user.toLowerCase()), ...said.filter((e) => e.user.toLowerCase() === ctx.user.toLowerCase())].map((e) => cleanLine(e.text, isExactEmote))
+    : undefined
   const asked = order?.subject ?? (subject?.name ? nameSubject(query, subject.name) : gateAsk || query)
   // the bazaar itself, money, and scores each have a free live source; then cards, then steam
   const live = await freeLookup(asked, getChannelGame(ctx.channel))
   const noCard = { section: '', result: null }
-  let mtg = live || subject || isSteamAsk(asked) ? noCard : await prefetchMtg(query, pointsAt, ctx)
+  let mtg = live || subject || isSteamAsk(asked) ? noCard : await prefetchMtg(query, pointsAt, { user: ctx.user, channel: ctx.channel, cards, named: topic !== 'bazaar' && topic !== 'game' && !onBazaar })
     .catch((e) => { log(`mtg: lookup failed: ${(e as Error).message}`); return noCard })
   // a game's price comes from steam's own store, same contract. a hit replaces the card miss note
   // (scryfall down: a card could share a game's name, so an ask that didn't say steam stays unanswered here)
@@ -465,7 +478,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   const searchesToday = (() => { try { return db.getWebSearchesToday() } catch { return 0 } })()
   // a live stream of a game we have no dump for makes an unnamed game ask ("how much is a divine")
   // an other-game ask too — one definition, shared with the stat guards below
-  const liveOther = isLiveOtherAsk(getChannelGame(ctx.channel), query)
+  const liveOther = topic === 'game' || (topic !== 'bazaar' && isLiveOtherAsk(getChannelGame(ctx.channel), query))
   // an ask whose answer changes over time is looked up or not answered; any other fact ask is offered the tool
   const answered = !!live || !!steam.result?.hit || !!mtg.result?.hit
   const must = order?.subject ? !answered : mustLookUp(gateAsk, build, liveOther)
@@ -649,6 +662,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   let cardRetried = false
   let liveRetried = false
   let relayRetried = false
+  let asideRetried = false
   const relays = relayState(query, ctx.user, ctx.channel)
   // the reply said "can't look it up" with the tool on offer and unused: one retry that gets the tool
   let lookupRetried = false
@@ -657,7 +671,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   // gate thought of the wording. same caps and slots as any search; never about chat's own people
   const lookedUpLately = lookedUpLine(ctx.channel) !== ''
   const canEscalate = () => ctx.direct === true && searched === 0 && !lookupRetried && !searchFellBack && !answered && !isCreative && !isPasta && !isContinuation
-    && !isRememberReq && (!!order?.subject || (!hasGameData && !isGameTerm(gateAsk))) && !!gateAsk && !NOT_SEARCHABLE_RE.test(gateAsk) && !PRIVATE_RE.test(gateAsk) && gateAsk.trim().split(/\s+/).length >= 2
+    && !isRememberReq && (!!order?.subject || (!hasGameData && (offBazaar(topic) || !isGameTerm(gateAsk)))) && !!gateAsk && !NOT_SEARCHABLE_RE.test(gateAsk) && !PRIVATE_RE.test(gateAsk) && gateAsk.trim().split(/\s+/).length >= 2
     && !gateAsk.toLowerCase().split(/[^\w]+/).some((w) => chatNames.has(w)) && !findReferencedUser(gateAsk, ctx.channel)
     && searchesToday < WEB_SEARCH_DAILY_CAP && inFlightSearches < MAX_INFLIGHT_SEARCHES
   try {
@@ -878,7 +892,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
       }
       // item→hero ownership, checked against the dump whether or not a card was injected: a
       // multi-hero ask carries one hero's pool at most, and the model fills the rest from memory.
-      if (!isCreative && !OTHER_GAME_RE.test(query)) {
+      if (!isCreative && !offBazaar(topic) && !OTHER_GAME_RE.test(query)) {
         const claims = findHeroItemClaims(result.text, query, heroWords(), HERO_ITEM_LOOKUP)
         if (claims.length > 0) {
           log(`ai: wrong hero item ${claims.join(' / ')}, retrying (attempt ${attempt + 1})`)
@@ -889,12 +903,32 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
       }
       // denying a card the dump has ("flying carpets aren't an item" — Magic Carpet). the
       // last attempt ships: the check can name the card but not prove what they meant.
-      if (!isCreative && !OTHER_GAME_RE.test(query)) {
+      if (!isCreative && !offBazaar(topic) && !OTHER_GAME_RE.test(query)) {
         const denied = findFalseDenials(result.text, userMessage, store.cardsWithWord, (n) => !!store.findCard(n))
         if (denied.length > 0) {
           log(`ai: denied a real card (${denied.join(' / ')}), retrying (attempt ${attempt + 1})`)
           if (retry(`Wrong: ${denied.join('; ')}. ${RETRY_TAIL}Never say a card doesn't exist. If it isn't in Game data, name it and say you don't have its details.`)) continue
         }
+      }
+      // an answer about something else that drags the Bazaar in ("not a Bazaar card, no Stelle synergy").
+      // the clause is cut when the answer stands without it; otherwise one retry, with a search when
+      // the ask can be looked up, and then an honest "not sure" over a non-answer
+      const plain = isCreative ? null : withoutBazaar(result.text, topic, `${query} ${pointsAt.join(' ')}`)
+      if (plain !== null) {
+        log(`ai: brought the bazaar into another topic ${JSON.stringify(result.text.slice(0, 120))}`)
+        if (!stillAnswers(plain, result.text) && !asideRetried) {
+          asideRetried = true
+          if (attempt < MAX_RETRIES - 1 && QUESTION_RE.test(gateAsk) && canEscalate()) {
+            lookupRetried = true
+            forceSearch = offerSearch = forced = true
+            start = Date.now()
+            deadline = REQUEST_DEADLINE + SEARCH_TIMEOUT
+            retry(`${OFF_BAZAAR_HINT} ${mustHint()} ${lookItUpHint(gateAsk)}`)
+            continue
+          }
+          if (retry(`${OFF_BAZAAR_HINT} ${RETRY_TAIL}`)) continue
+        }
+        result.text = plain.length >= 12 ? plain : 'not sure on that one'
       }
       // the bot can see the live board whenever the overlay companion is feeding frames, and
       // chat treats it as another viewer. two failures to catch, both only possible when a

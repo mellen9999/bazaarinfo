@@ -53,7 +53,7 @@ function toCard(j: any): MtgCard | null {
   return {
     name, altName: text(j.flavor_name ?? j.printed_name, 80), set: text(j.set_name, 60), code: text(j.set, 8).toUpperCase(),
     number: text(j.collector_number, 8), rarity: text(j.rarity, 12), year: text(j.released_at, 4), type: text(j.type_line, 60),
-    mana: field('mana_cost', 40).replace(/\s+/g, ''), text: field('oracle_text', 300), artist: text(j.artist, 40),
+    mana: field('mana_cost', 40).replace(/\s+/g, ''), text: field('oracle_text', 600), artist: text(j.artist, 40),
     stats: j.power != null && j.toughness != null ? text(`${j.power}/${j.toughness}`, 9) : '',
     legal: FORMATS.filter((x) => j.legalities?.[x] === 'legal' || j.legalities?.[x] === 'restricted')
       .map((x) => (j.legalities[x] === 'restricted' ? `${x} (restricted)` : x)),

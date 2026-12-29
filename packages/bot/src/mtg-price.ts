@@ -1,4 +1,5 @@
 import { cleanLine } from './ai-referent'
+import { isCardGame } from './ask-topic'
 import { log } from './log'
 import { ensureSets, fetchCard, fetchPrintings, knownSets, MTG_RE, namesOtherGame, type Budget, type MtgCard, type MtgPrinting } from './mtg-api'
 import { askText, FACT_ASK_RE, POINTS_RE, isPriceAsk, SETS_ASK_RE, trimEdges } from './mtg-ask'
@@ -19,7 +20,13 @@ const CARD_TALK_RE = /\b(?:legal|banned|foil|mana|cmc|colou?rs?|artist|drew|type
 export type MtgHit = MtgCard & { printings: MtgPrinting[] | null }
 export type MtgResult = { hit?: MtgHit; matched?: string; /** the set asked for, when this card has no printing in it */ setMiss?: string; tried: string[]; unavailable?: boolean }
 export type MtgLookup = { section: string; result: MtgResult | null }
-type Who = { channel: string; user: string }
+type Who = {
+  channel: string; user: string
+  /** what chat said lately, oldest first, when it is talking about a card game */
+  cards?: string[]
+  /** false: "what does X do" is about the Bazaar or another game, leave the name alone */
+  named?: boolean
+}
 
 // the card each chat asked about last, so "what set is it" is looked up again, not remembered by the model
 const last = new Map<string, { name: string; code: string | null; user: string; at: number }>()
@@ -109,6 +116,18 @@ async function resolve(texts: string[], b: Budget, strict: boolean, setOnly: boo
 /** where the card name can be read from, best first */
 type Target = { texts: string[]; strict: boolean; known?: { name: string; code: string | null; setName?: string } }
 
+// "any use for that card?" while chat rips packs: no price, no set, no "magic", and still a card ask
+const THE_CARD_RE = /\b(?:that|this|the|it|these|those)\b/i
+// "what does arc lash do": the name is whatever stands between
+const DOES_RE = /^\s*(?:(?:hey|yo|so|ok|and|wait)\s+)?what(?:'?s|\s+does|\s+do)\s+(?:the\s+)?(?:card\s+)?(\S+(?:\s+\S+){1,4}?)\s+(?:card\s+)?do\s*[?!.]*\s*$/i
+/** asked whether a card is any use, not only what is printed on it */
+const USE_RE = /\b(?:use|useful|good|bad|worth (?:it|playing|running)|playable|broken|strong|weak|trash|run|play|deck|decks|for)\b/i
+
+/** card names in what chat just said, newest first: short lines that are not themselves talk about packs or a question */
+const saidNames = (lines: string[]): string[] => [...lines].reverse()
+  .map((l) => l.replace(/^[\s"'`]+|[\s"'`!.]+$/g, ''))
+  .filter((l, i, all) => l.length >= 4 && l.length <= 50 && l.split(/\s+/).length <= 7 && !l.includes('?') && !isCardGame(l) && all.indexOf(l) === i)
+
 /** what to look up for this ask; [] when it is not a card ask. pure but for the remembered card */
 export function mtgTargets(query: string, lines: string[], who?: Who): { targets: Target[]; setOnly: boolean; loud: boolean } {
   const price = isPriceAsk(query)
@@ -122,7 +141,17 @@ export function mtgTargets(query: string, lines: string[], who?: Who): { targets
   const short = query.trim().split(/\s+/).length <= 9
   const more = mine && short && age < LOOSE_FOLLOW_MS && /^\s*(?:and|what about|how about)\b/i.test(query)
   const about = mine && short && age < LOOSE_FOLLOW_MS && /\b(?:it|its|it's|the card)\b/i.test(query) && CARD_TALK_RE.test(query)
-  if (!price && !fact && !magic && !more && !about) return none
+  if (!price && !fact && !magic && !more && !about) {
+    if (setOnly) return none
+    if (who?.cards?.length && short && THE_CARD_RE.test(query)) {
+      const names = saidNames(who.cards).slice(0, MAX_CANDIDATES)
+      // "Peace in Our Time pogE": an emote the bot doesn't know is not part of the name
+      return { targets: names.map((n) => ({ texts: [n.replace(/\s+\S*[a-z][A-Z]\S*$/, '')], strict: true })), setOnly: false, loud: names.length > 0 && /\bcards?\b/i.test(query) }
+    }
+    // tried in silence: most names asked about this way are not Magic cards
+    const named = who?.named === false ? null : DOES_RE.exec(query)?.[1]
+    return named && !findCard(named) && noThe(named).includes(' ') ? { targets: [{ texts: [named], strict: true }], setOnly: false, loud: false } : none
+  }
 
   const text = askText(query)
   const own = trimEdges(text)
@@ -206,6 +235,7 @@ async function lookup(targets: Target[], b: Budget, opts: { setOnly: boolean; se
 /** one call for ai.ts: an empty lookup when the ask is not about a card */
 export async function prefetchMtg(query: string, lines: string[], who?: Who, f: typeof fetch = fetch): Promise<MtgLookup> {
   const empty: MtgLookup = { section: '', result: null }
+  const loose = !isPriceAsk(query) && !FACT_ASK_RE.test(query) && !MTG_RE.test(query)
   if (!mtgTargets(query, lines, who).targets.length && !isPriceAsk(query) && !FACT_ASK_RE.test(query)) return empty
   const b: Budget = { f, signal: AbortSignal.timeout(TIMEOUT_MS), until: Date.now() + TIMEOUT_MS, left: MAX_REQUESTS }
   const setsLoaded = await ensureSets(b)
@@ -220,5 +250,6 @@ export async function prefetchMtg(query: string, lines: string[], who?: Who, f: 
     last.set(who.channel, { name: h.name, code: h.code, user: who.user.toLowerCase(), at: Date.now() })
     if (last.size > 200) last.delete(last.keys().next().value!)
   }
-  return { section: mtgSection(result, isPriceAsk(query) && !FACT_ASK_RE.test(query)), result }
+  const use = h && loose && USE_RE.test(query) ? 'They ask if it is any use: say what it does for you in plain words and what kind of deck wants it, judged only from its text above.\n' : ''
+  return { section: mtgSection(result, isPriceAsk(query) && !FACT_ASK_RE.test(query)) + use, result }
 }

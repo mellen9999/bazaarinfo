@@ -186,16 +186,17 @@ describe('system prompt', () => {
   // carries a "only what you actually know" clause and CORRECTIONS covers the memory case.
   // ->9800 for read-the-room (2026-10-27): work out what the thread is doing before replying.
   // ->9920 for chatter claims (2026-12-27): what someone said needs their logged line behind it.
-  it('is under 9920 chars (runaway-growth guard)', () => {
+  // ->10150 for TOPIC (2026-12-29): a Magic card was answered with "not a Bazaar card".
+  it('is under 10150 chars (runaway-growth guard)', () => {
     const prompt = buildSystemPrompt()
-    expect(prompt.length).toBeLessThan(9920)
+    expect(prompt.length).toBeLessThan(10150)
   })
 
   // the guard has to hold on patch day too, when a newly announced hero adds a line
   // the dump can't back yet — that path is exactly when nobody is watching the tests
   it('still fits with a pending-hero line on patch day', () => {
     const worstCase = buildSystemPrompt().length + ' new: The Dragons (17.0) — no card data yet, never invent their items.'.length
-    expect(worstCase).toBeLessThan(9920)
+    expect(worstCase).toBeLessThan(10150)
   })
 
   it('contains core identity', () => {

@@ -1,4 +1,5 @@
 import { isLowValue, isShortResponse, isGameTerm, OTHER_GAME_RE } from './ai-query'
+import { namesOther } from './ask-topic'
 import { isUngroundedGame } from './game-dossier'
 import type { UserMessageResult } from './ai-build'
 import { ARITHMETIC_RE, EXCLAIM_RE, FACT_PHRASE_RE, OPINION_RE, QUESTION_RE } from './ask-shape'
@@ -238,12 +239,15 @@ const MEANING_RE = /\b(?:lore|meaning|origin|backstory)\s+(?:of|behind|on|for)\s
 const MEANS_BOT_RE = /\b(?:your|ur|you|u|yourself|chat|this bot|my name)\b|\bwhat (?:does|do|did) (?:it|that|this|he|she|they|i)\b/i
 export const isMeaningAsk = (query: string): boolean => MEANING_RE.test(query) && !MEANS_BOT_RE.test(query)
 
+const THAT_CARD_RE = /\b(?:that|this|those|these) (?:cards?|decks?|sets?|packs?|hero|character|boss|weapon|build)\b/i
 export const isDefineAsk = (query: string): boolean => DEFINE_RE.test(query) && !ABOUT_US_RE.test(query)
 /** an offered search the model may not skip: a moving fact, a name to explain, a fact or a pick in another game */
 export function forcedOffer(query: string, liveOther = false): boolean {
   if (CURRENT_FACT_RE.test(query)) return true
   if (isDefineAsk(query) || isMeaningAsk(query)) return true
-  const other = OTHER_GAME_RE.test(query)
+  const other = namesOther(query)
+  // "any use for that card" about another game's card: the name is in chat, the answer is not in memory
+  if (liveOther && THAT_CARD_RE.test(query)) return true
   return ((other || liveOther) && META_ASK_RE.test(query)) || (other && GAME_FACT_RE.test(query))
 }
 

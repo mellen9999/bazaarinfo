@@ -108,7 +108,7 @@ export const SETTINGS_TALK = /\b(?:mod(?:erator)?(?:'s|s)?\s+(?:order|directive|
 // "this is bazaar chat, not hearthstone's" shipped live — the article ("a") and noun ("bot")
 // were both hardcoded, so "chat/channel/stream" without "a" slipped past. article now
 // optional, noun widened to the shapes the model actually uses.
-export const SCOPE_DODGE =/\b(?:wrong (?:lobby|game|channel|chat)|not my (?:lane|department|wheelhouse|area|thing)|i(?:'m| am)?\s+(?:strictly|only|just)\s+(?:a\s+|the\s+)?bazaar|only\s+(?:do|know|cover|answer|handle)\s+bazaar|(?:this|i)\s+(?:is|am)\s+(?:a\s+)?bazaar\s+(?:bot|chat|channel|stream),?\s+not|ask me\s+(?:something\s+)?about\s+bazaar\s+(?:instead|then)|stick to bazaar|bazaar (?:questions|stuff) only)\b/i
+export const SCOPE_DODGE =/\b(?:wrong (?:lobby|game|channel|chat)|(?:not|isn'?t|ain'?t) my (?:lane|department|wheelhouse|area|thing)|i(?:'m| am)?\s+(?:strictly|only|just)\s+(?:a\s+|the\s+)?bazaar|only\s+(?:do|know|cover|answer|handle)\s+bazaar|(?:this|i)\s+(?:is|am)\s+(?:a\s+)?bazaar\s+(?:bot|chat|channel|stream),?\s+not|ask me\s+(?:something\s+)?about\s+bazaar\s+(?:instead|then)|stick to bazaar|bazaar (?:questions|stuff) only)\b/i
 export const GARBLED = /\b(?:i|you|we|they|he|she)\s+to\s+(?!(?:some|any|every|no)(?:thing|one|where|body)\b)(?!(?:be|get|keep|start|stop|go|come|try)\s)\w+ing\b/i
 // prompt section headers — single source of truth, used in BOTH directions: ai-build strips
 // them from injected chat text (a planted "Game data:" can't spoof a context row) and

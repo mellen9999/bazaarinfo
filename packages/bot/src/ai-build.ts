@@ -68,6 +68,7 @@ import { buildTimeline, buildRecallContext, buildChatRecall } from './ai-build-r
 import type { RemoteHistory } from './hslogs-context'
 import { disputeLine } from './dispute'
 import { referentLines, referentSection } from './ai-referent'
+import { askTopic, offBazaar, otherKnowledge, topicLine } from './ask-topic'
 import { buildChattersContext, buildChatStr, buildOwnLines, fitToBudget } from './ai-build-chat'
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
@@ -274,12 +275,14 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
   const optedOut = db.emoteOptedOutAmong(query.match(/\w{3,25}/g) ?? []).filter((n) => n !== ctx.user.toLowerCase())
   const optOutLine = optedOut.length ? `\n${optedOut.slice(0, 3).join(', ')} opted out of emote bits aimed at them: aim any at the asker instead, and never make fun of the opt-out.` : ''
   const cardMissLine = isMissingCardName(query)
-    ? `\nCard lookup: no Bazaar card or skill is named "${query.trim().slice(0, 40)}". If they mean a card, say there isn't one by that name (bazaardb.gg has the full list) — never describe it as one.`
+    ? `\nCard lookup: no Bazaar card or skill is named "${query.trim().slice(0, 40)}". If they mean a card, say there isn't one by that name (bazaardb.gg has the full list) — never describe it as one. If they mean anything else, answer that and leave The Bazaar out.`
     : ''
   const ownLinesLine = OWN_LINES_RE.test(query) ? buildOwnLines(getRecent(ctx.channel), ctx.user, botName, query) : ''
 
   // "how much is that worth": the pronoun resolves from the lines just above, from the same ring
-  const referentLine = referentSection(referentLines(query, getRecent(ctx.channel, 8), { botName, isEmote: isExactEmote }))
+  const pointsAt = referentLines(query, getRecent(ctx.channel, 8), { botName, isEmote: isExactEmote })
+  const referentLine = referentSection(pointsAt)
+  const topic = ctx.topic ?? askTopic(query, pointsAt, /\bbazaar\b/i.test(getChannelGame(ctx.channel) ?? '') && isChannelLive(ctx.channel))
 
   const styleLine = getChannelStyle(ctx.channel)
   const contextLine = styleLine ? `\nChannel: ${styleLine}` : ''
@@ -294,6 +297,13 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
 
   // pre-resolved game data + knowledge (extractEntities also detects game queries)
   const entities = extractEntities(query)
+  // about something else: a Bazaar card that shares a word with it is noise, and it used to shut the
+  // web search and steer the answer back to the Bazaar. people it knows about stay
+  const elsewhere = offBazaar(topic)
+  const sharedWord = elsewhere && entities.isGame
+  if (elsewhere) {
+    Object.assign(entities, { cards: [], monsters: [], events: [], hero: undefined, tag: undefined, glossary: [], knowledge: otherKnowledge(entities.knowledge), isGame: false })
+  }
 
   // shared keywords (burn, poison, shield, crit…) exist in BOTH games with different
   // rules. while guildrun is on screen — or the question names it — the guildrun rule
@@ -381,6 +391,8 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
       gameData ? `\nGame data:\n${gameData}` : '',
     ].filter(Boolean).join('')
   }
+
+  const aside = sharedWord && !gameBlock ? entities.knowledge : []
 
   // bot stats injection
   const BOT_STATS_RE = /\b(how many|how much|queries|requests|usage|analytics|traffic|stats|popular|users?|commands?)\b.*\b(you|bot|bazaarinfo|per (min|hour|day)|get|have|serve|handle)\b/i
@@ -897,6 +909,7 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     nowLine(),
     streamLine(ctx.channel),
     shapeLine(getChannelRecentResponses(ctx.channel)),
+    topicLine(topic, pointsAt),
     isContinuationLike ? `\n⚠️ SCENE CONTINUATION — [USER] asked for more. OVERRIDES one-and-done. This is turn ${hot.length + 1}. Each turn SHIFT AXIS — change at least one: setting, POV, format (action/dialogue/montage/letter/news/court transcript), stakes, genre (noir/sci-fi/horror/romance/heist), tempo. NEVER rehash. NEVER recycle the same beat with new words. Compound escalation: fistfight → duel → war → reckoning. ${hot.length >= 3 ? 'TURN 4+: linear escalation is exhausted — HARD CUT. timejump (years pass / future), dimension shift (alt reality / dream), genre flip, or new generation of the same characters. reset the stakes ladder. ' : ''}Pull from real-world (2025-2026 news, pop culture, history, science, internet). 400 chars.` : '',
     buildUserContext(ctx.user, ctx.channel, !!(recallLine || hotLine), isRememberReq, query, { firstMsg: ctx.firstMsg, returningChatter: ctx.returningChatter }),
     buildAboutUserLine(query, ctx.user, ctx.channel),
@@ -916,7 +929,7 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     // knowledge. a title list isn't a definition, and the model will invent the mechanic
     // (this is exactly how it fabricated the Flying rule). gate that too.
     noGameData
-      ? "\n⚠️ NO GAME DATA matched this. Do NOT state the specific mechanic, numbers, tags, or effect of any specific item/skill — your memory of exact Bazaar card details is unreliable. General takes are fine; for specifics, tell them to name the exact card (e.g. '!b <card name>')."
+      ? "\n⚠️ NO GAME DATA matched this. If they mean something outside The Bazaar, just answer that and leave The Bazaar out. If they mean The Bazaar: do NOT state the specific mechanic, numbers, tags, or effect of any specific item/skill — your memory of exact Bazaar card details is unreliable. General takes are fine; for specifics, tell them to name the exact card (e.g. '!b <card name>')."
       : noVerifiedDefinition
         ? "\n⚠️ NO VERIFIED DEFINITION for what they're asking about — the data here is just a related item list, not the rule. Do NOT state how this mechanic/keyword works or invent numbers; your memory of exact Bazaar rules is unreliable. Say you don't have the exact rule on that one."
         : '',
@@ -1044,6 +1057,7 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     // the on-stream game's dossier: what "this game" means right now. same tier — a
     // 2026 title answered from memory is the hallucination
     { name: 'gameNow', text: gameLine, base: -104.3 },
+    { name: 'background', text: aside.length ? `\nContext:\n${aside.join('\n')}` : '', base: 12 },
     // the live board outranks even that when it fires — it is what chat can see happening
     { name: 'hsBoard', text: hsBoardLine, base: -104.45 },
     // "what can you do" / "what's new with you" — the only grounding that exists for
