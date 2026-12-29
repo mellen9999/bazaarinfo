@@ -200,6 +200,8 @@ export interface AiContext {
   dispute?: Dispute | null
   // the Bazaar, another game, or something else — set by doAiCall, see ask-topic.ts
   topic?: Topic
+  // no paid web search for this ask, see itemLookup
+  noSearch?: boolean
 }
 
 export interface AiResult { text: string; mentions: string[] }
@@ -483,7 +485,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   const answered = !!live || !!steam.result?.hit || !!mtg.result?.hit
   const must = order?.subject ? !answered : mustLookUp(gateAsk, build, liveOther)
   if (must && searchesToday < WEB_SEARCH_DAILY_CAP) await searchSlot()
-  let offerSearch = must
+  let offerSearch = ctx.noSearch ? false : must
     ? searchesToday < WEB_SEARCH_DAILY_CAP && inFlightSearches < MAX_INFLIGHT_SEARCHES
     : searchEligible(gateAsk, build, inFlightSearches, searchesToday, liveOther)
   let forced = must || (offerSearch && forcedOffer(gateAsk, liveOther))
@@ -670,7 +672,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   // a name the model doesn't have, or a search it only claims, goes to the web once — whatever the
   // gate thought of the wording. same caps and slots as any search; never about chat's own people
   const lookedUpLately = lookedUpLine(ctx.channel) !== ''
-  const canEscalate = () => ctx.direct === true && searched === 0 && !lookupRetried && !searchFellBack && !answered && !isCreative && !isPasta && !isContinuation
+  const canEscalate = () => ctx.direct === true && !ctx.noSearch && searched === 0 && !lookupRetried && !searchFellBack && !answered && !isCreative && !isPasta && !isContinuation
     && !isRememberReq && (!!order?.subject || (!hasGameData && (offBazaar(topic) || !isGameTerm(gateAsk)))) && !!gateAsk && !NOT_SEARCHABLE_RE.test(gateAsk) && !PRIVATE_RE.test(gateAsk) && gateAsk.trim().split(/\s+/).length >= 2
     && !gateAsk.toLowerCase().split(/[^\w]+/).some((w) => chatNames.has(w)) && !findReferencedUser(gateAsk, ctx.channel)
     && searchesToday < WEB_SEARCH_DAILY_CAP && inFlightSearches < MAX_INFLIGHT_SEARCHES

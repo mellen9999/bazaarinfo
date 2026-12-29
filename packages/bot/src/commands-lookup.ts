@@ -6,7 +6,9 @@ import { odds } from '@bazaarinfo/data'
 import * as store from './store'
 import type { CommandContext } from './commands'
 import { patchNote, withSuffix, logMiss, logHit, aiOrQuip } from './commands-reply'
+import * as db from './db'
 import { log } from './log'
+import { asksAbout, asksWhatItIs, couldMean, namesTitle, saysTitle } from './lookup-shape'
 
 // "atlas quest" / "bolas where to find" / "hooligan drop chance": the asker wants the page
 // facts (source, quest, price, drops) that a plain card line doesn't carry. gated on the
@@ -333,16 +335,42 @@ function isIncidentalMention(title: string, qw: string[]): boolean {
   return qw.filter((w) => w.length >= 3 && !NOISE_WORDS.has(w) && !store.findExactHero(w) && !titleOverlaps(title, w)).length >= 2
 }
 
+// did-you-mean for a missed name: only titles the typed words could really be a slip or a piece of.
+// the fuzzy index counts letters inside a word ("shaders" sits in Knightshade's), which reads as
+// nonsense in chat. a tag word ("reagent") keeps its cards.
+export function suggestTitles(query: string): string[] {
+  const found = store.suggest(query, 3)
+  return store.findTagName(query) ? found : found.filter((t) => couldMean(query, t))
+}
+
+// a word several chatters have typed is a word, not a slip: "what is a banana" is not Bandana
+const REAL_WORD_USERS = 3
+function isRealWord(query: string, channel?: string): boolean {
+  const phrase = query.toLowerCase().replace(/^(?:an?|the)\s+/, '').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim()
+  return !!channel && !!phrase && db.chatTermFootprint(channel, `"${phrase}"`).users >= REAL_WORD_USERS
+}
+
 export async function itemLookup(cleanArgs: string, ctx: CommandContext, suffix: string): Promise<string | null> {
   const stripped = stripQuestionPrefix(cleanArgs)
   const shopOdds = await shopOddsReply(stripped, suffix)
   if (shopOdds) return shopOdds
   const naturalOdds = await naturalOddsReply(stripped, suffix)
   if (naturalOdds) return naturalOdds
+  const wantsFacts = FACT_ASK_RE.test(cleanArgs)
   const words = stripped.split(/\s+/)
-  const { item: query, tier, enchant } = parseArgs(words)
+  const { item: named, tier, enchant } = parseArgs(words)
 
-  if (!query) return null
+  if (!named) return null
+  // a general question is answered by a card only when it names that card, or wants its page facts
+  // (where, price, drops): Steam Ladle doesn't answer "what is steam". everything else is the AI's
+  const whatIs = asksWhatItIs(cleanArgs) || asksAbout(cleanArgs)
+  const query = whatIs && !store.exact(named) ? named.replace(/^(?:an?|the)\s+/i, '') : named
+  const slips = whatIs && !isRealWord(query, ctx.channel)
+  const meant = (title: string, said = query) => {
+    const ok = !whatIs || namesTitle(stripped, title, slips) || namesTitle(said, title, slips) || (wantsFacts && saysTitle(query, title))
+    if (!ok) ctx.noSearch = true
+    return ok
+  }
 
   const queryWords = query.toLowerCase().split(/\s+/)
 
@@ -354,10 +382,12 @@ export async function itemLookup(cleanArgs: string, ctx: CommandContext, suffix:
     const card = candidates.find((c) => c.Enchantments[enchant]) ?? candidates[0]
     // a fuzzy match whose item name is just mentioned in a sentence ("a golden toaster would
     // be nice") isn't an enchant lookup — let the AI answer. an exact item name still wins.
-    if (card && !exact && isIncidentalMention(card.Title, queryWords)) return null
+    if (card && !exact && (isIncidentalMention(card.Title, queryWords) || !meant(card.Title))) return null
     if (!card) {
       logMiss(query, ctx)
-      const s = store.suggest(query, 3)
+      const s = suggestTitles(query).filter((t) => meant(t))
+      // the AI reads a question as it was typed ("what is heavy metal"), not taken apart
+      if (whatIs && !s.length) return null
       return s.length
         ? withSuffix(`no item found for ${query} — did you mean: ${s.join(', ')}?`, suffix)
         : aiOrQuip(`${query} ${enchant}`, ctx, suffix)
@@ -405,7 +435,7 @@ export async function itemLookup(cleanArgs: string, ctx: CommandContext, suffix:
     return !isIncidentalMention(title, qw)
   }
 
-  if (card && isRelevantMatch(card.Title, !!exactCard)) {
+  if (card && isRelevantMatch(card.Title, !!exactCard) && (exactCard || meant(card.Title))) {
     const v = validateTier(card, tier)
     logHit('item', query, card.Title, ctx, v.tier)
     const oddsLine = await cardOddsLine(card, v.tier, cleanArgs)
@@ -415,7 +445,7 @@ export async function itemLookup(cleanArgs: string, ctx: CommandContext, suffix:
   }
 
   const monster = store.findMonster(query)
-  if (monster && isRelevantMatch(monster.Title, false)) {
+  if (monster && isRelevantMatch(monster.Title, false) && meant(monster.Title)) {
     logHit('mob', query, monster.Title, ctx)
     return withSuffix(formatMonster(monster, resolveSkills(monster), askNote(cleanArgs, patchNote(monster.Title), () => dropFacts(monster))), suffix)
   }
@@ -447,9 +477,11 @@ export async function itemLookup(cleanArgs: string, ctx: CommandContext, suffix:
       const heroCard = salvaged.hero ? candidates.find((c) => c.Heroes.includes(salvaged.hero!)) : undefined
       const sCard = heroCard ?? candidates[0]
       const sWords = salvaged.query.toLowerCase().split(/\s+/)
+      // a hero in front of the name is part of naming it ("what is dooley's crane")
+      const said = queryWords.filter((w) => !store.findExactHero(w.replace(/['’]s$/, ''))).join(' ')
       // guard against salvage pulling a lone common-word item out of a real sentence: check
       // the incidental test against the ORIGINAL query, not the stripped-down salvaged form.
-      if (sCard && isRelevantMatch(sCard.Title, !!sExact, sWords) && !isIncidentalMention(sCard.Title, queryWords)) {
+      if (sCard && isRelevantMatch(sCard.Title, !!sExact, sWords) && !isIncidentalMention(sCard.Title, queryWords) && meant(sCard.Title, said)) {
         const v = validateTier(sCard, tier)
         logHit('item', query, sCard.Title, ctx, v.tier)
         const sOdds = await cardOddsLine(sCard, v.tier, cleanArgs)
@@ -458,7 +490,7 @@ export async function itemLookup(cleanArgs: string, ctx: CommandContext, suffix:
         return withSuffix(v.note ? `${result} (${v.note})` : result, suffix)
       }
       const sMonster = store.findMonster(salvaged.query)
-      if (sMonster && isRelevantMatch(sMonster.Title, false, sWords) && !isIncidentalMention(sMonster.Title, queryWords)) {
+      if (sMonster && isRelevantMatch(sMonster.Title, false, sWords) && !isIncidentalMention(sMonster.Title, queryWords) && meant(sMonster.Title, said)) {
         logHit('mob', query, sMonster.Title, ctx)
         return withSuffix(formatMonster(sMonster, resolveSkills(sMonster), askNote(cleanArgs, patchNote(sMonster.Title), () => dropFacts(sMonster))), suffix)
       }
@@ -467,7 +499,8 @@ export async function itemLookup(cleanArgs: string, ctx: CommandContext, suffix:
 
   // a loose hero-name match (typo/prefix/alias) still answers
   // with that hero's pool rather than deflecting to "no item found".
-  const looseHero = store.findHeroName(query)
+  const heroGuess = store.findHeroName(query)
+  const looseHero = heroGuess && meant(heroGuess) ? heroGuess : undefined
   if (looseHero) {
     const heroItems = store.byHero(query)
     if (heroItems.length > 0) {
@@ -481,7 +514,8 @@ export async function itemLookup(cleanArgs: string, ctx: CommandContext, suffix:
   // a mention-mode ask skips the fuzzy "did you mean" deflection — go straight to the AI,
   // which can read the reply/thread context a bare item-name guess can't.
   if (queryWords.length <= 2 && !ctx.mention) {
-    const suggestions = store.suggest(query, 3)
+    const suggestions = suggestTitles(query).filter((t) => meant(t))
+    if (!suggestions.length && store.suggest(named, 1).length) ctx.noSearch = true
     if (suggestions.length > 0) {
       return withSuffix(`no item found for ${query} — did you mean: ${suggestions.join(', ')}?`, suffix)
     }

@@ -32,8 +32,9 @@ import * as dungeon from './dungeon'
 import { BLOCKED_BANG_CMDS, isModAliasCommand, ALLOWED_SLASH_CMDS } from './text-safety'
 import { patchNote, withSuffix, logMiss, logHit, aiOrQuip, tryAiRespond, noMatchMsg, looksLikeItemQuery, AI_OFF_LINE, aiBusyLine, steerBystanderRoast, getBFallbackCooldown, bFallbackCooldowns, B_FALLBACK_CD } from './commands-reply'
 import { buildBareBQuery } from './commands-bare'
+import { asksWhatItIs } from './lookup-shape'
 import { ALIAS_ADMINS, selfTimeoutDodge, proxyWithCooldown, proxyCooldowns, PROXY_COOLDOWN } from './commands-proxy'
-import { itemLookup, resolveSkills, heroPoolReply, suggestTags, capitalize, TRIVIA_RESULT_RE, TRAILING_TRIVIA_BAIL, TRIVIA_STANDINGS_RE, BARE_STANDINGS_RE, EMBEDDED_STANDINGS_RE, isStandingsTypo } from './commands-lookup'
+import { itemLookup, suggestTitles, resolveSkills, heroPoolReply, suggestTags, capitalize, TRIVIA_RESULT_RE, TRAILING_TRIVIA_BAIL, TRIVIA_STANDINGS_RE, BARE_STANDINGS_RE, EMBEDDED_STANDINGS_RE, isStandingsTypo } from './commands-lookup'
 import { runTrivia, stripTopicConnector, triviaCommand } from './commands-trivia'
 import { DIRECTIVE_INTENT, MOD_CONTROL_HINT, handlePlantDirective, handleLanguageOrder, handleVibes, TRIVIA_UNBAN_RE, TRIVIA_BAN_RE, unbanTriviaTopic, banTriviaTopic, normTopic, stripArticles, featureOf, applySuppress, applyResume, parseSuppressMinutes, SUPPRESS_RE, SUPPRESS_ALL_RE, RESUME_RE } from './commands-mod'
 import { matchControlIntent } from './control-intent'
@@ -59,6 +60,9 @@ export interface CommandContext {
   // twitch's own first-message/returning-chatter signal — threaded through to aiRespond
   firstMsg?: boolean
   returningChatter?: boolean
+  // set by itemLookup when it turns away a card that only looks like the ask: the AI answers it
+  // from what it knows and the free lookups, never with a paid web search
+  noSearch?: boolean
 }
 
 export type CommandHandler = (args: string, ctx: CommandContext) => string | null | Promise<string | null>
@@ -733,7 +737,7 @@ async function bazaarinfo(args: string, ctx: CommandContext): Promise<string | n
   // mention-mode skips the cooldown deflection too — straight to the AI with reply context.
   const cd = ctx.mention ? 0 : getBFallbackCooldown(ctx.user)
   if (cd > 0) {
-    const suggestions = store.suggest(cleanArgs, 3)
+    const suggestions = suggestTitles(cleanArgs)
     if (suggestions.length) return withSuffix(`try: ${suggestions.join(', ')}`, suffix)
     return withSuffix(noMatchMsg(cleanArgs), suffix)
   }
@@ -763,11 +767,11 @@ async function bazaarinfo(args: string, ctx: CommandContext): Promise<string | n
   // lookup for what was an AI miss, and on a conversational ask it IS the "no bazaar
   // data" dodge the prompt bans. mirror the conversational branch above instead.
   // a real near-miss item name still gets suggestions — that part was always right.
-  const suggestions = store.suggest(cleanArgs, 3)
+  const suggestions = suggestTitles(cleanArgs)
   if (suggestions.length) return withSuffix(`try: ${suggestions.join(', ')}`, suffix)
   // an item-shaped whiff is a genuine lookup miss and reads correctly whether or not the
   // AI is up — it stays ahead of both AI-state lines.
-  if (looksLikeItemQuery(cleanArgs)) return withSuffix(noMatchMsg(cleanArgs), suffix)
+  if (looksLikeItemQuery(cleanArgs) && !asksWhatItIs(cleanArgs)) return withSuffix(noMatchMsg(cleanArgs), suffix)
   if (aiUnavailableReason(ctx.channel) !== 'ok') return withSuffix(AI_OFF_LINE, suffix)
   return withSuffix(aiBusyLine(ctx.user), suffix)
 }

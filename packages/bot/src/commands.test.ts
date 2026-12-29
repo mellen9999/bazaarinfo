@@ -903,10 +903,10 @@ describe('!b enchantment (any order)', () => {
   })
 
   it('suggests alternatives when an enchant item lookup misses (no dead-end)', async () => {
-    mockSuggest.mockImplementation(() => ['Fiery Boomerang'])
-    const result = await handleCommand('!b fiery nonexistent')
-    expect(result).toContain('no item found for nonexistent')
-    expect(result).toContain('did you mean: Fiery Boomerang')
+    mockSuggest.mockImplementation(() => ['Boomerang'])
+    const result = await handleCommand('!b fiery boomrang')
+    expect(result).toContain('no item found for boomrang')
+    expect(result).toContain('did you mean: Boomerang')
   })
 
   it('multi-word item after enchantment', async () => {
@@ -3807,7 +3807,7 @@ describe('AI-miss fallback does not pose as a failed item lookup', () => {
   it('still uses the bazaar miss line for a genuine item-shaped whiff', async () => {
     mockAiRespond.mockResolvedValueOnce(null)
     const out = await handleCommand('!b zzqqxxwv', { user: 'u', channel: 'c' })
-    expect(out).toMatch(/found only dust|isn't a thing|ancient scrolls|bazaar keeper|squints|laughed|no record|turning the bazaar/i)
+    expect(out).toMatch(/found only dust|isn't a thing|ancient scrolls|bazaar keeper|squints|laughed|no record|turning the bazaar|great patch|sounds made up/i)
   })
 })
 
