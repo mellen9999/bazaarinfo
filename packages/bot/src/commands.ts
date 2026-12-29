@@ -501,7 +501,7 @@ async function bazaarinfo(args: string, ctx: CommandContext): Promise<string | n
   const optReply = ctx.user ? (handlePingOptOut(cleanArgs, ctx.user) ?? handleEmoteOptOut(cleanArgs, ctx.user)) : null
   if (optReply) return optReply
   // "next time you see X tell them Y": saved by code, so "saved" is never the ai's word for it
-  const relayed = handleRelay(args, ctx)
+  const relayed = await handleRelay(args, ctx)
   if (relayed) return relayed
   const spamWall = detectSpamIntent(cleanArgs, (n) => {
     if (!ctx.channel) return false

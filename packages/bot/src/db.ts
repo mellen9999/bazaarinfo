@@ -1115,6 +1115,11 @@ const migrations: (() => void)[] = [
     )`)
     db.run('CREATE INDEX IF NOT EXISTS idx_relays_recipient ON relays(channel, recipient, delivered_at)')
   },
+  // migration 47: relays.kind — 'tell' is quoted, 'do' ("give him a hug") is said as an act
+  () => {
+    const has = (db.query('PRAGMA table_info(relays)').all() as { name: string }[]).some((c) => c.name === 'kind')
+    if (!has) db.run("ALTER TABLE relays ADD COLUMN kind TEXT NOT NULL DEFAULT 'tell'")
+  },
 ]
 
 function runMigrations() {
