@@ -275,19 +275,21 @@ export function isNullFact(s: string): boolean {
   return NULL_FACT.test(s.trim())
 }
 
-export async function maybeExtractFacts(user: string, query: string, force = false) {
-  if (!API_KEY) return
-  if (factInFlight.has(user)) return
+/** resolves to how many notes were really stored */
+export async function maybeExtractFacts(user: string, query: string, force = false): Promise<number> {
+  if (!API_KEY) return 0
+  if (factInFlight.has(user)) return 0
   if (!force) {
     const askCount = db.getUserAskCount(user)
-    if (askCount < 3) return
-    if (askCount % FACT_INTERVAL !== 0) return
+    if (askCount < 3) return 0
+    if (askCount % FACT_INTERVAL !== 0) return 0
   }
-  if (db.getUserFactCount(user) >= 200) return
-  if (isGameMove(query)) return // "i chug a beer at the dragon. roll" is a bit, not a fact
+  if (db.getUserFactCount(user) >= 200) return 0
+  if (isGameMove(query)) return 0 // "i chug a beer at the dragon. roll" is a bit, not a fact
   const said = withoutEmotes(query, isExactEmote)
-  if (!said) return
+  if (!said) return 0
 
+  let stored = 0
   factInFlight.add(user)
   try {
     const prompt = [
@@ -324,11 +326,13 @@ export async function maybeExtractFacts(user: string, query: string, force = fal
       for (const fact of facts) {
         if (INSTRUCTION_FACT.test(fact) || isJunkNote(fact) || emoteAsWord(fact, isExactEmote) || !isGrounded(fact, said) || denied.some((d) => overlap(fact, d) >= 0.5)) continue
         db.insertUserFact(user, fact, query.slice(0, 200))
+        stored++
         log(`fact: ${user} → ${fact}`)
       }
     }
   } catch {}
   finally { factInFlight.delete(user) }
+  return stored
 }
 
 // --- background Twitch user data fetch ---

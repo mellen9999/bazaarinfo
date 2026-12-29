@@ -1100,6 +1100,21 @@ const migrations: (() => void)[] = [
       if (hit) db.run('UPDATE user_facts SET source = ? WHERE id = ?', [hit.query.slice(0, 200), f.id])
     }
   },
+  // migration 46: relays — "next time you see X tell them Y", kept until X next chats (relay.ts)
+  () => {
+    db.run(`CREATE TABLE IF NOT EXISTS relays (
+      id INTEGER PRIMARY KEY,
+      channel TEXT NOT NULL,
+      sender TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      message TEXT NOT NULL,
+      message_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      delivered_at TEXT,
+      tries INTEGER NOT NULL DEFAULT 0
+    )`)
+    db.run('CREATE INDEX IF NOT EXISTS idx_relays_recipient ON relays(channel, recipient, delivered_at)')
+  },
 ]
 
 function runMigrations() {
@@ -1230,6 +1245,7 @@ export const RETENTION_DAYS = {
   userEvents: 90,
   userFacts: 180,
   userMemos: 365,
+  relays: 30,
   triviaBank: 90,
   aiSpend: 60,
   aiSpendSource: 60,

@@ -19,6 +19,7 @@ import { META_QUERY_RE } from './intents'
 import { detectSpamIntent } from './spam-intent'
 import { handleEmoteOptOut } from './emote-optout'
 import { handlePingOptOut } from './ping-optout'
+import { handleRelay } from './relay'
 import { isPastaRecall, findChatPasta, isConfidentPasta, pastaText } from './pasta'
 import { glossaryAnswer, isBareKeyword, DEFINITIONAL_INTENT, BUILD_INTENT } from './glossary'
 import { isGuildrunCategory, isGrQuery, grKeywordCard, grExactCard, describeGrCard } from './guildrun'
@@ -499,6 +500,9 @@ async function bazaarinfo(args: string, ctx: CommandContext): Promise<string | n
   // so the answer to "please stop licking me" can never be a joke at their expense
   const optReply = ctx.user ? (handlePingOptOut(cleanArgs, ctx.user) ?? handleEmoteOptOut(cleanArgs, ctx.user)) : null
   if (optReply) return optReply
+  // "next time you see X tell them Y": saved by code, so "saved" is never the ai's word for it
+  const relayed = handleRelay(args, ctx)
+  if (relayed) return relayed
   const spamWall = detectSpamIntent(cleanArgs, (n) => {
     if (!ctx.channel) return false
     try { return db.userHasChatted(n, ctx.channel) } catch { return false }

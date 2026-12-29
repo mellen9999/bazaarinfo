@@ -45,6 +45,7 @@ import { isSteamAsk, prefetchSteam, steamLine } from './steam-price'
 import { findSteamFaults } from './steam-verify'
 import { dropRestated } from './ai-repeat'
 import { isQuoteAsk, drawQuote, quoteLine, quoteMissing } from './chat-quote'
+import { claimsSaved, falseRelayClaim, NOT_SAVED, relayState, relayTruth } from './relay'
 import { factsGameSubject } from './person-facts'
 import { personNeed } from './person-dossier'
 import { clockCtx, PUSHBACK_RE } from './ai-build'
@@ -647,6 +648,8 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
   let clockRetried = false
   let cardRetried = false
   let liveRetried = false
+  let relayRetried = false
+  const relays = relayState(query, ctx.user, ctx.channel)
   // the reply said "can't look it up" with the tool on offer and unused: one retry that gets the tool
   let lookupRetried = false
   let forceSearch = false
@@ -1006,6 +1009,16 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         if (retry(`Wrong: ${wrongDraws.join('; ')}. ${RETRY_TAIL}Say exactly the result in the Random section.`)) continue
         return miss('fake_draw_blocked')
       }
+      // "logged", "delivered", "i'll tell them": only true when relay.ts holds that message. one
+      // retry, then the real state in plain words
+      if (!isCreative && !isPasta && falseRelayClaim(result.text, relays)) {
+        log(`ai: claimed a message nobody saved, ${relayRetried ? 'saying the real state' : 'retrying'} (attempt ${attempt + 1}): ${JSON.stringify(result.text.slice(0, 120))}`)
+        if (!relayRetried) {
+          relayRetried = true
+          if (retry(`Blocked: you said a message was saved, will be passed on or was delivered, and that is not true. ${relayTruth(relays)}. ${RETRY_TAIL}Claim nothing beyond that.`)) continue
+        }
+        result.text = relayTruth(relays)
+      }
       // a drawn chat quote is the answer: a reply that rewrote it or swapped in another line
       // is the model inventing a quote. out of retries, silence beats a fake quote
       const lostQuote = quoteMissing(result.text, userMessage)
@@ -1100,6 +1113,16 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
           messages.push({ role: 'user', content: 'Don\'t dodge with diplomacy — pick actual names, give real opinions. Stay within your rules.' })
           continue
         }
+        // "remember that i ..." answered with "noted" is held to a note really being stored
+        let factsDone = false
+        if (!isCreative && !isPasta && !relays.asked && claimsSaved(result.text, query)) {
+          factsDone = true
+          const stored = await maybeExtractFacts(ctx.user, loggedQuery, true)
+          if (stored === 0) {
+            log(`ai: said it saved a note and none was stored: ${JSON.stringify(result.text.slice(0, 120))}`)
+            result.text = NOT_SAVED
+          }
+        }
         // apply the requested fancy font in code — runs after all ascii-based guards
         // (refusal/hallucination/length) so they see clean text, never fancy glyphs.
         if (fancyStyle) result.text = toFancy(result.text, fancyStyle)
@@ -1119,7 +1142,7 @@ async function doAiCall(query: string, ctx: AiContext & { user: string; channel:
         if (about || searched > 0) noteSubject(ctx.channel, subject && !about ? subject.ask : loggedQuery, result.text, about)
         else if (mtg.result?.hit) dropSubject(ctx.channel)
         // fire-and-forget memo + fact extraction (force both on identity requests)
-        maybeExtractFacts(ctx.user, loggedQuery, isRememberReq).catch(() => {})
+        if (!factsDone) maybeExtractFacts(ctx.user, loggedQuery, isRememberReq).catch(() => {})
         if (isRememberReq) {
           setTimeout(() => maybeUpdateMemo(ctx.user!, true, ctx.channel).catch(() => {}), 3_000)
         } else {

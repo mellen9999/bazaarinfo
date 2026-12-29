@@ -1,6 +1,6 @@
 # Privacy Policy — BazaarInfo
 
-Last updated: 2026-11-19
+Last updated: 2026-12-29
 
 BazaarInfo is a Twitch chat bot and broadcaster overlay extension for *The Bazaar*. This policy covers what data is collected, how it is used, and how to remove it.
 
@@ -22,6 +22,7 @@ BazaarInfo is a Twitch chat bot and broadcaster overlay extension for *The Bazaa
 ### From the AI fallback (when enabled)
 - The text of your `!b ask <...>` query and the bot's response are stored to keep replies coherent across follow-up messages and to detect repeat abuse.
 - Short notes about you that come from your own asks ("mains vanessa"), each kept with the line you typed and its date. Tell the bot it got you wrong and the note is struck off: it stays on record only so the bot doesn't learn it again.
+- A message you ask the bot to pass on ("next time you see X tell them ..."): the text, your name and theirs. It is posted once in the same channel when they next chat, with your name on it.
 
 ## What we do *not* collect
 
@@ -62,6 +63,7 @@ Read-only public data fetches send nothing about chatters: bazaardb.gg, playtheb
 | Chat summaries | 365 days |
 | Stream events (subs, gifts, raids, cheers) | 90 days |
 | User facts | 180 days after you stop asking the bot things |
+| Messages left for another chatter | 30 days, passed on or not |
 | User memos | 365 days after you were last seen |
 | Card detections (PubSub) | not stored — relayed and dropped |
 

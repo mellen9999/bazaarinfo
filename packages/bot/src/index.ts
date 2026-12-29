@@ -14,6 +14,7 @@ import * as db from './db'
 import { checkAnswer, isGameActive, setSay, rebuildTriviaMaps, cleanupChannel, carriesLiveQuestion, setLiveGameResolver, cancelUndeliveredRound } from './trivia'
 import { isMuted } from './directives'
 import { isSuppressed } from './suppress'
+import { takeRelays, relayDropped, dropRelaysFrom, pruneRelays } from './relay'
 import { invalidatePromptCache, initSummarizer, initLearner, setChannelLive, setChannelOffline, setChannelInfos, maybeFetchTwitchInfo, getLiveChannels, setChannelGame, getChannelGame } from './ai'
 import { enableAiForChannel, disableAiForChannel, markLiveStateKnown, setStreamInfo, getStreamInfo, setModCheck } from './ai-cache'
 import { noteStreamThumb, noteStreamOffline, onShirtChange } from './shirt'
@@ -516,6 +517,17 @@ const client = new TwitchClient(
         }
       }
 
+      // a message somebody left for this chatter goes out once, before any ask of theirs is
+      // answered so the reply knows about it. a live round, a mute or a pause leaves it waiting.
+      if (!shared && !muted && !isGameActive(channel) && !isSuppressed(channel, 'all')) {
+        try {
+          const line = takeRelays(channel, username)
+          if (line) botSay(channel, line)
+        } catch (e) {
+          log(`relay error #${channel} [${username}]: ${e}`)
+        }
+      }
+
       // handle !join / !part only in bot's own channel to avoid collisions with other bots
       if (channel === BOT_USERNAME.toLowerCase()) {
         const trimmed = text.trim().toLowerCase()
@@ -640,6 +652,7 @@ setModCheck((ch) => client.isModIn(ch))
 setControlSender((ch, text) => client.say(ch, text))
 // a trivia question twitch held (automod) never reached chat — cancel that round
 client.onSendDropped((d) => { cancelUndeliveredRound(d.channel, d.text) })
+client.onSendDropped((d) => { relayDropped(d.channel, d.text) })
 setControlChannelOps(joinChannelAsAdmin, partChannelAsAdmin)
 const panelServer = startPanel()
 // stream events (raid/sub/resub/gift/announce) — context only. renders into the chat
@@ -722,6 +735,7 @@ client.setModerationHandler((m) => {
       chatbuf.removeMessage(m.channel, m.targetMsgId)
       const gone = db.deleteChatMessage(m.channel, m.targetMsgId, { login: m.login, text: m.text })
       noteDeletedMessage(m.targetMsgId)
+      dropRelaysFrom(m.channel, { messageId: m.targetMsgId })
       const rendered = renderModeration(m, botLogin)
       if (rendered) chatbuf.recordEvent(m.channel, rendered.text, rendered.collapseKey)
       log(`mod #${m.channel}: deleted ${m.login}'s line (${gone} row${gone === 1 ? '' : 's'})`)
@@ -744,6 +758,7 @@ client.setModerationHandler((m) => {
     // a timeout takes the visible window (what twitch itself wipes); a ban takes the user's
     // whole log here — a banned chatter's lines must never come back as a pasta or a quote.
     const gone = db.deleteUserChat(m.channel, m.login, m.durationSec ? Date.now() - 60 * 60_000 : null)
+    dropRelaysFrom(m.channel, { sender: m.login })
     noteTimeout(m.channel, m.login, m.durationSec)
     const rendered = renderModeration(m, botLogin)
     if (rendered) chatbuf.recordEvent(m.channel, rendered.text)
@@ -981,6 +996,7 @@ scheduleDaily(4, async () => {
     db.pruneStaleUserFacts(keep.userFacts)
     db.pruneStaleUserMemos(keep.userMemos)
     db.pruneOldUserEvents(keep.userEvents)
+    pruneRelays(keep.relays)
   } catch (e) { log(`daily prune failed: ${e}`) }
   try {
     const { globals, channels } = await refreshAllEmotes()

@@ -15,6 +15,7 @@ const ROWS: Record<string, keyof typeof RETENTION_DAYS> = {
   'Stream events (subs, gifts, raids, cheers)': 'userEvents',
   'User facts': 'userFacts',
   'User memos': 'userMemos',
+  'Messages left for another chatter': 'relays',
 }
 
 function policyDays(label: string): number | undefined {

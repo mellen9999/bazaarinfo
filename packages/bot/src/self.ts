@@ -57,6 +57,7 @@ const GROUPS: Record<string, string[]> = {
   'play The Depths, the co-op dungeon run': ['pick', 'vote', 'party', 'shop', 'history', 'resolve', 'leave', 'game'],
   'join or leave a channel on request': ['join', 'part'],
   'read the live board through the overlay': ['overlay'],
+  'pass a message on: "!b next time you see NAME tell them ...", posted once when they next chat here': [],
 }
 
 let cachedChanges: string[] | null = null

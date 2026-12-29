@@ -54,6 +54,7 @@ import { randomPastaExamples } from './ai-prompt'
 import { directiveHint } from './directives'
 import { toneHint } from './tone'
 import { suppressHint } from './suppress'
+import { relayState } from './relay'
 import { SELF_STATE_RE, botStateReport } from './bot-state'
 import { DEFINITIONAL_INTENT } from './glossary'
 import { recordGap } from './gap-watch'
@@ -928,6 +929,8 @@ export function buildUserMessage(query: string, ctx: AiContext & { user: string;
     // active mod pauses — so "why no trivia" gets an honest answer, never a promise
     // the bot can't keep. empty (zero cost) when nothing is paused.
     suppressHint(ctx.channel),
+    // messages left for someone: what is really held, or that nothing is
+    relayState(query, ctx.user, ctx.channel).section,
     // "what are you doing / why are you like this" → the live bot-state snapshot, so
     // any plain question about current behavior answers from real state, not a guess.
     // gated on intent to keep the tail lean; the block itself is capped and leak-safe
