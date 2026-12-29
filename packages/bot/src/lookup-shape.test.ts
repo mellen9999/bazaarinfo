@@ -45,7 +45,7 @@ describe('general questions', () => {
 
 describe('card lookups', () => {
   for (const [q, card] of [['what is boomerang', 'Boomerang ['], ["what's a boomerang", 'Boomerang ['], ['what is gold boomerang', 'Boomerang ['], ['what is fiery boomerang', '[Boomerang - Fiery]'],
-    ['what is runic axe', 'Runic Great Axe'], ['what is dream pearl', 'Dreampearl'], ['what is coffee', 'Coffee ['], ['moose', 'Staff of the Moose'], ['steam', 'Steam Ladle'],
+    ['what is runic axe', 'Runic Great Axe'], ['what is puffer fish', 'Pufferfish'], ['what is coffee', 'Coffee ['], ['moose', 'Staff of the Moose'], ['steam', 'Steam Ladle'],
     ['vanessa flying fish medium item', 'Flying Fish'], ["what is dooley's crane", 'Crane ['], ['where is athanor', 'Athanor'], ['boomrang', 'did you mean: Boomerang'], ['what is iceburg', 'did you mean: Iceberg'],
     ['refridgerator', 'did you mean: Refrigerator'], ['karacal', 'did you mean: Caracal'], ['bulb', 'did you mean: Lightbulb'], ['reagent', 'did you mean: ']]) {
     it(`"${q}" still finds it`, async () => {
